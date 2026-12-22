@@ -1,0 +1,125 @@
+[
+  {
+    "bookSourceUrl": "https://demo.example.com",
+    "bookSourceName": "示例文学源",
+    "bookSourceGroup": "精选,奇幻",
+    "bookSourceComment": "Golden fixture covering lenient int/bool decoding, loginUi JSON string, CSS/Regex rules",
+    "bookSourceType": "0",
+    "customOrder": 10,
+    "enabled": 1,
+    "enabledCookieJar": "true",
+    "concurrentRate": "3/1000",
+    "header": "{\"User-Agent\":\"Mozilla/5.0 (Linux; Android 14)\"}",
+    "jsLib": "function cleanTitle(s){ return String(s || '').trim(); }",
+    "loginUrl": "https://demo.example.com/login",
+    "loginUi": "[{\"name\":\"邮箱\",\"type\":\"text\",\"default\":\"reader@example.com\"},{\"name\":\"线路\",\"type\":\"select\",\"chars\":\"主线,备用\"},{\"name\":\"登录\",\"type\":\"button\",\"action\":\"doLogin()\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":1}}]",
+    "searchUrl": "/search?q={{key}}&page={{page}}",
+    "exploreUrl": "奇幻::/explore/fantasy/{{page}}\n科幻::/explore/scifi/{{page}}",
+    "bookUrlPattern": "^https://demo\\.example\\.com/book/\\d+$",
+    "ruleSearch": {
+      "bookList": "class.result-list@class.item",
+      "name": "tag.a.0@text##【.*?】##",
+      "author": "class.author@text##作者：##",
+      "intro": "class.intro@text",
+      "kind": "class.tag@text",
+      "lastChapter": "class.latest@text",
+      "coverUrl": "img@src",
+      "bookUrl": "tag.a.0@href",
+      "wordCount": "class.words@text",
+      "checkKeyWord": "诡秘"
+    },
+    "ruleExplore": {
+      "bookList": ".explore-card",
+      "name": "h3@text",
+      "author": ".meta .author@text",
+      "coverUrl": "img@data-src||img@src",
+      "bookUrl": "a@href"
+    },
+    "ruleBookInfo": {
+      "init": ".book-detail",
+      "name": "h1@text",
+      "author": ".author@text",
+      "intro": "#intro@html",
+      "kind": ".tags span@text",
+      "lastChapter": ".latest a@text",
+      "coverUrl": ".cover img@src",
+      "tocUrl": "a.toc-link@href",
+      "wordCount": ".word-count@text"
+    },
+    "ruleToc": {
+      "chapterList": "#chapter-list li",
+      "chapterName": "a@text",
+      "chapterUrl": "a@href",
+      "nextTocUrl": "a.next-toc@href",
+      "updateTime": "span.time@text",
+      "isVolume": ".volume-flag@text",
+      "isVip": ".vip-badge@text",
+      "isPay": ".pay-badge@text"
+    },
+    "ruleContent": {
+      "content": "//div[@id='content']/p/text()",
+      "nextContentUrl": "//a[@class='next-page']/@href",
+      "replaceRegex": "##广告.*?结束##",
+      "imageStyle": "TEXT",
+      "webView": "false",
+      "sourceRegex": null,
+      "webJs": null,
+      "callBackJs": null,
+      "payAction": null,
+      "subContent": null
+    }
+  },
+  {
+    "bookSourceUrl": "https://audio.example.com",
+    "bookSourceName": "示例有声源",
+    "bookSourceGroup": "听书",
+    "bookSourceType": 1,
+    "enabled": true,
+    "enabledCookieJar": false,
+    "searchUrl": "/api/audio/search?k={{key}}",
+    "ruleSearch": {
+      "bookList": "$.data.items[*]",
+      "name": "$.title",
+      "author": "$.anchor",
+      "coverUrl": "$.cover",
+      "bookUrl": "$.id"
+    },
+    "ruleToc": {
+      "chapterList": "$.tracks[*]",
+      "chapterName": "$.name",
+      "chapterUrl": "$.streamUrl"
+    },
+    "ruleContent": {
+      "content": "$.playUrl",
+      "webView": true,
+      "sourceRegex": ".*\\.(mp3|m4a|m3u8).*"
+    }
+  },
+  {
+    "bookSourceUrl": "https://manga.example.com",
+    "bookSourceName": "示例漫画源",
+    "bookSourceGroup": "漫画",
+    "bookSourceType": 2,
+    "enabled": true,
+    "enabledCookieJar": true,
+    "searchUrl": "/manga/search?q={{key}}",
+    "ruleContent": {
+      "content": ".manga-page img@src",
+      "imageStyle": "FULL"
+    }
+  },
+  {
+    "bookSourceUrl": "https://drama.example.com",
+    "bookSourceName": "示例短剧源",
+    "bookSourceGroup": "短剧",
+    "bookSourceType": 3,
+    "enabled": true,
+    "enabledCookieJar": false,
+    "searchUrl": "/drama/search?q={{key}}",
+    "ruleContent": {
+      "content": "$.videoUrl",
+      "webView": 1,
+      "sourceRegex": ".*\\.m3u8.*"
+    }
+  }
+]

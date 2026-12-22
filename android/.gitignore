@@ -1,0 +1,26 @@
+# Local configuration (never commit)
+local.properties
+
+# Gradle & build outputs
+.gradle/
+build/
+**/build/
+.kotlin/
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# Android Studio / Signing / Profiling
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.jks
+*.keystore
+*.hprof

@@ -1,0 +1,43 @@
+{
+  "sourceFile": "txt-chapters-sample.txt",
+  "rule": "automatic",
+  "totalUtf8Bytes": 526,
+  "notes": [
+    "Verifies 4-byte UTF-8 emoji byte offset accounting in preface (序言).",
+    "Verifies stripEmptyTOCBlocks drops the 3 consecutive empty-body TOC lines before the real 第一章 灰雾之上.",
+    "Verifies isLikelyProseSentence rejects quoted dialogue line starting with “ inside chapter 1.",
+    "Verifies colon delimiter (第三章 仪式：初探灵界) and epilogue keyword (尾声 新的启程)."
+  ],
+  "chapters": [
+    {
+      "index": 0,
+      "title": "序言",
+      "byteOffset": 0,
+      "byteLength": 77
+    },
+    {
+      "index": 1,
+      "title": "第一章 灰雾之上",
+      "byteOffset": 77,
+      "byteLength": 167
+    },
+    {
+      "index": 2,
+      "title": "第二章 占卜家",
+      "byteOffset": 244,
+      "byteLength": 105
+    },
+    {
+      "index": 3,
+      "title": "第三章 仪式：初探灵界",
+      "byteOffset": 349,
+      "byteLength": 87
+    },
+    {
+      "index": 4,
+      "title": "尾声 新的启程",
+      "byteOffset": 436,
+      "byteLength": 90
+    }
+  ]
+}

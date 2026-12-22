@@ -1,0 +1,400 @@
+package com.novelreader.app.feature.reader
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.novelreader.app.core.model.ChapterCommentsBundle
+import com.novelreader.app.core.model.ChapterMeta
+import com.novelreader.app.core.model.CharacterEntity
+import com.novelreader.app.core.model.ForeshadowingEntity
+import com.novelreader.app.core.model.HighlightRuleEntity
+import com.novelreader.app.core.model.ReaderNoteEntity
+import com.novelreader.app.core.model.ReplaceRuleEntity
+import com.novelreader.app.core.model.VocabularyEntity
+import com.novelreader.app.core.model.WorldbuildingEntryEntity
+import kotlinx.coroutines.flow.Flow
+import com.novelreader.app.core.reader.PageTurnMode
+import com.novelreader.app.core.reader.ReaderTypographyConfig
+import com.novelreader.app.core.theme.AppSkinPalette
+import com.novelreader.app.core.theme.LocalAppSkinPalette
+import com.novelreader.app.core.uiglass.HideMainDockEffect
+import com.novelreader.app.core.uiglass.LiquidGlassCapsuleButton
+import com.novelreader.app.core.uiglass.liquidGlassSurface
+import kotlinx.coroutines.delay
+
+/**
+ * Primary Reader Screen composable wired to a [ReaderController].
+ * Supports both local and async online chapters, clean loading/error/retry states on paper canvas,
+ * subtle non-intrusive failover/cache banners, and collapsible Liquid Glass HUD.
+ */
+@Composable
+fun ReaderScreen(
+    controller: ReaderController,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    onOpenAudiobook: (chapterIndex: Int, charOffset: Int) -> Unit = { _, _ -> },
+    palette: AppSkinPalette = LocalAppSkinPalette.current
+) {
+    HideMainDockEffect(active = true)
+
+    val state by controller.state.collectAsState()
+
+    LaunchedEffect(state.statusBannerMessage) {
+        if (state.statusBannerMessage != null) {
+            delay(2600L)
+            controller.dismissStatusBanner()
+        }
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val widthDp = maxWidth.value
+        val heightDp = maxHeight.value
+
+        LaunchedEffect(widthDp, heightDp) {
+            controller.updateViewport(widthDp, heightDp)
+        }
+
+        when (val loadStatus = state.chapterLoadStatus) {
+            is ChapterLoadStatus.Loading -> {
+                ReaderStatusPaperOverlay(
+                    typography = state.typography,
+                    palette = palette,
+                    onTapCenter = { controller.toggleHud() }
+                ) {
+                    CircularProgressIndicator(
+                        color = state.typography.resolvedAccentColor(palette),
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = "正在加载「${state.currentChapterTitle.ifEmpty { "章节" }}」…",
+                        color = state.typography.resolvedSecondaryColor(palette),
+                        fontSize = 14.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+
+            is ChapterLoadStatus.Error -> {
+                ReaderStatusPaperOverlay(
+                    typography = state.typography,
+                    palette = palette,
+                    onTapCenter = { controller.toggleHud() }
+                ) {
+                    Text(
+                        text = loadStatus.message,
+                        color = state.typography.resolvedTextColor(palette),
+                        fontSize = 15.sp,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(18.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        LiquidGlassCapsuleButton(
+                            onClick = { controller.retryCurrentChapterLoad() },
+                            palette = palette
+                        ) {
+                            Text(text = "重试加载", color = palette.inkPrimary, fontSize = 14.sp)
+                        }
+                        if (state.alternateSources.isNotEmpty()) {
+                            LiquidGlassCapsuleButton(
+                                onClick = { controller.openSheet(ReaderSheetMode.CHANGE_SOURCE) },
+                                palette = palette
+                            ) {
+                                Text(text = "切换书源", color = palette.accent, fontSize = 14.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            ChapterLoadStatus.Idle -> {
+                when (state.pageTurnMode) {
+                    PageTurnMode.SIMULATION, PageTurnMode.CUSTOM_CURL, PageTurnMode.COVER -> {
+                        SimulationCurlPageContainer(
+                            state = state,
+                            onNextPage = { controller.nextPage(it) },
+                            onPreviousPage = { controller.previousPage(it) },
+                            onTap = { x, y, w, h -> controller.handleTap(x, y, w, h) },
+                            palette = palette
+                        )
+                    }
+                    PageTurnMode.SLIDE, PageTurnMode.DEPTH, PageTurnMode.WIPE, PageTurnMode.FLIP_3D,
+                    PageTurnMode.VERTICAL_COVER, PageTurnMode.VERTICAL_SLIDE -> {
+                        SlidePageContainer(
+                            state = state,
+                            onNextPage = { controller.nextPage(it) },
+                            onPreviousPage = { controller.previousPage(it) },
+                            onTap = { x, y, w, h -> controller.handleTap(x, y, w, h) },
+                            palette = palette
+                        )
+                    }
+                    PageTurnMode.SCROLL -> {
+                        ScrollStreamContainer(
+                            state = state,
+                            onChapterVisible = { controller.onScrollChapterVisible(it) },
+                            onChapterReachedBottom = { controller.onScrollChapterReachedBottom(it) },
+                            onToggleHud = { controller.toggleHud() },
+                            palette = palette
+                        )
+                    }
+                    PageTurnMode.INK_SPREAD -> {
+                        InkSpreadPageContainer(
+                            state = state,
+                            onTap = { x, y, w, h -> controller.handleTap(x, y, w, h) },
+                            palette = palette
+                        )
+                    }
+                    PageTurnMode.NONE, PageTurnMode.FADE, PageTurnMode.E_INK_FLASH -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(state.tapZoneConfig, state.typography.verticalWritingEnabled) {
+                                    detectTapGestures { offset ->
+                                        controller.handleTap(offset.x, offset.y, size.width.toFloat(), size.height.toFloat())
+                                    }
+                                }
+                        ) {
+                            ReaderPageSurface(
+                                chapterTitle = state.currentChapterTitle,
+                                pageText = state.currentPageText,
+                                pageNumber = state.currentPageIndex + 1,
+                                totalPages = state.totalPagesInChapter,
+                                bookProgressFraction = state.bookProgressFraction,
+                                typography = state.typography,
+                                palette = palette
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Subtle non-intrusive status toast (silent failover, source switch, offline cache)
+        AnimatedVisibility(
+            visible = state.statusBannerMessage != null && !state.isHudVisible,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 12.dp, start = 24.dp, end = 24.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .liquidGlassSurface(palette = palette, shape = RoundedCornerShape(18.dp))
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = state.statusBannerMessage.orEmpty(),
+                    color = palette.inkPrimary,
+                    fontSize = 12.sp
+                )
+            }
+        }
+
+        ReaderHudOverlay(
+            state = state,
+            onBack = onBack,
+            onToggleBookmark = { controller.toggleBookmark() },
+            onSelectChapter = { controller.jumpToChapter(it) },
+            onPreviousChapter = {
+                if (state.currentChapterIndex > 0) controller.jumpToChapter(state.currentChapterIndex - 1)
+            },
+            onNextChapter = {
+                if (state.currentChapterIndex + 1 < state.chapters.size) {
+                    controller.jumpToChapter(state.currentChapterIndex + 1)
+                }
+            },
+            onOpenSheet = { controller.openSheet(it) },
+            onCloseSheet = { controller.closeSheet() },
+            onToggleDayNight = { controller.toggleDayNightTheme() },
+            onAdjustFontSize = { controller.adjustFontSize(it) },
+            onAdjustLineSpacing = { controller.adjustLineSpacing(it) },
+            onSelectPageTurnMode = { controller.setPageTurnMode(it) },
+            onSelectReaderTheme = { controller.setReaderTheme(it) },
+            onToggleDualColumn = { controller.setDualColumnInLandscape(it) },
+            onJumpBookmark = { controller.jumpToBookmark(it) },
+            onDeleteBookmark = { controller.deleteBookmark(it) },
+            onSelectAlternateSource = { controller.switchSource(it) },
+            onToggleReplaceRule = { controller.toggleReplaceRule(it) },
+            onToggleHighlightRule = { controller.toggleHighlightRule(it) },
+            onStartOfflineDownload = { controller.startOfflineDownloadFromCurrent() },
+            onOpenAudiobook = { onOpenAudiobook(state.currentChapterIndex, state.currentCharOffset) },
+            onRemoveGodComment = { controller.removeGodComment(it) },
+            onAddNote = { content, colorHex -> controller.addNote(content = content, highlightColorHex = colorHex) },
+            onDeleteNote = { controller.deleteNote(it) },
+            onSearchInBook = { controller.searchInBook(it) },
+            onJumpSearchHit = { controller.jumpToSearchHit(it) },
+            onApplyInlineCorrection = { wrong, right -> controller.applyInlineCorrection(wrong, right) },
+            onRetryBilingualTranslation = { controller.requestBilingualTranslation() },
+            onSaveVocabulary = { word, phonetic, def -> controller.addVocabularyEntry(word, def, phonetic) },
+            onSendAiPrompt = { controller.sendAiCompanionPrompt(it) },
+            onCancelAiStream = { controller.cancelAiCompanionStream() },
+            onClearAiChat = { controller.clearAiCompanionMessages() },
+            onAddCharacter = { name, role, aliases, rel -> controller.addCharacter(name, role, aliases, rel) },
+            onDeleteCharacter = { controller.deleteCharacter(it) },
+            onAddForeshadowing = { title, excerpt -> controller.addForeshadowing(title, excerpt) },
+            onResolveForeshadowing = { id, note -> controller.resolveForeshadowing(id, note) },
+            onDeleteForeshadowing = { controller.deleteForeshadowing(it) },
+            onAddWorldbuilding = { cat, name, summary -> controller.addWorldbuildingEntry(cat, name, summary) },
+            onDeleteWorldbuilding = { controller.deleteWorldbuildingEntry(it) },
+            palette = palette
+        )
+    }
+}
+
+@Composable
+private fun ReaderStatusPaperOverlay(
+    typography: ReaderTypographyConfig,
+    palette: AppSkinPalette,
+    onTapCenter: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val bgColor = typography.resolvedBackgroundColor(palette)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bgColor)
+            .pointerInput(Unit) {
+                detectTapGestures { onTapCenter() }
+            }
+            .padding(horizontal = 32.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            content()
+        }
+    }
+}
+
+/**
+ * Convenience overload for navigation hosts that pass book/chapter data and optional online hooks directly.
+ * Preserves full backwards compatibility with Phase 1 callers.
+ */
+@Composable
+fun ReaderScreen(
+    bookId: String,
+    bookTitle: String,
+    chapters: List<ReaderChapterItem>,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    initialChapterIndex: Int = 0,
+    initialCharOffset: Int = 0,
+    initialTypography: ReaderTypographyConfig = ReaderTypographyConfig(),
+    initialPageTurnMode: PageTurnMode = PageTurnMode.SIMULATION,
+    initialSourceName: String = "",
+    initialAlternateSources: List<AlternateSourceOption> = emptyList(),
+    initialReplaceRuleEntities: List<ReplaceRuleEntity> = emptyList(),
+    initialHighlightRuleEntities: List<HighlightRuleEntity> = emptyList(),
+    initialCommentsByChapter: Map<Int, ChapterCommentsBundle> = emptyMap(),
+    initialNotes: List<ReaderNoteEntity> = emptyList(),
+    initialCharacters: List<CharacterEntity> = emptyList(),
+    initialForeshadowings: List<ForeshadowingEntity> = emptyList(),
+    initialWorldbuildingEntries: List<WorldbuildingEntryEntity> = emptyList(),
+    chapterPreloadCount: Int = ReaderController.DEFAULT_PRELOAD_COUNT,
+    chapterContentLoader: (suspend (ChapterMeta) -> Result<String>)? = null,
+    onChapterLoadFailedFallback: (suspend (ChapterMeta) -> Result<Pair<String, String>>)? = null,
+    onChapterContentCached: (chapterIndex: Int, content: String) -> Unit = { _, _ -> },
+    onSwitchSource: (suspend (AlternateSourceOption) -> Result<List<ReaderChapterItem>>)? = null,
+    onStartOfflineDownload: (fromChapterIndex: Int) -> Unit = {},
+    onOpenAudiobook: (chapterIndex: Int, charOffset: Int) -> Unit = { _, _ -> },
+    onSaveNote: (ReaderNoteEntity) -> Unit = {},
+    onDeleteNote: (String) -> Unit = {},
+    onSaveCorrectionRule: (ReplaceRuleEntity) -> Unit = {},
+    onSaveVocabulary: (VocabularyEntity) -> Unit = {},
+    onRemoveGodComment: (chapterIndex: Int, anchorId: String) -> Unit = { _, _ -> },
+    onTranslateChapter: (suspend (chapterIndex: Int, chapterText: String) -> Result<List<BilingualPair>>)? = null,
+    onStreamAiCompanion: ((prompt: String, history: List<AiCompanionUiMessage>, currentChapterIndex: Int, currentCharOffset: Int) -> Flow<AiCompanionStreamDelta>)? = null,
+    onSaveCharacter: (CharacterEntity) -> Unit = {},
+    onDeleteCharacter: (String) -> Unit = {},
+    onSaveForeshadowing: (ForeshadowingEntity) -> Unit = {},
+    onDeleteForeshadowing: (String) -> Unit = {},
+    onSaveWorldbuilding: (WorldbuildingEntryEntity) -> Unit = {},
+    onDeleteWorldbuilding: (String) -> Unit = {},
+    onPositionChanged: (chapterIndex: Int, charOffset: Int) -> Unit = { _, _ -> },
+    onChapterFinished: (chapterIndex: Int) -> Unit = {},
+    onControllerReady: (ReaderController) -> Unit = {}
+) {
+    val controller = remember(bookId, chapters) {
+        ReaderController(
+            bookId = bookId,
+            bookTitle = bookTitle,
+            chapters = chapters,
+            initialChapterIndex = initialChapterIndex,
+            initialCharOffset = initialCharOffset,
+            initialTypography = initialTypography,
+            initialPageTurnMode = initialPageTurnMode,
+            initialSourceName = initialSourceName,
+            initialAlternateSources = initialAlternateSources,
+            initialReplaceRuleEntities = initialReplaceRuleEntities,
+            initialHighlightRuleEntities = initialHighlightRuleEntities,
+            initialCommentsByChapter = initialCommentsByChapter,
+            initialNotes = initialNotes,
+            initialCharacters = initialCharacters,
+            initialForeshadowings = initialForeshadowings,
+            initialWorldbuildingEntries = initialWorldbuildingEntries,
+            chapterPreloadCount = chapterPreloadCount,
+            chapterContentLoader = chapterContentLoader,
+            onChapterLoadFailedFallback = onChapterLoadFailedFallback,
+            onChapterContentCached = onChapterContentCached,
+            onSwitchSource = onSwitchSource,
+            onStartOfflineDownload = onStartOfflineDownload,
+            onSaveNote = onSaveNote,
+            onDeleteNote = onDeleteNote,
+            onSaveCorrectionRule = onSaveCorrectionRule,
+            onSaveVocabulary = onSaveVocabulary,
+            onRemoveGodComment = onRemoveGodComment,
+            onTranslateChapter = onTranslateChapter,
+            onStreamAiCompanion = onStreamAiCompanion,
+            onSaveCharacter = onSaveCharacter,
+            onDeleteCharacter = onDeleteCharacter,
+            onSaveForeshadowing = onSaveForeshadowing,
+            onDeleteForeshadowing = onDeleteForeshadowing,
+            onSaveWorldbuilding = onSaveWorldbuilding,
+            onDeleteWorldbuilding = onDeleteWorldbuilding,
+            onPositionChanged = onPositionChanged,
+            onChapterFinished = onChapterFinished
+        )
+    }
+    LaunchedEffect(controller) {
+        onControllerReady(controller)
+    }
+    DisposableEffect(controller) {
+        onDispose { controller.close() }
+    }
+    ReaderScreen(
+        controller = controller,
+        onBack = onBack,
+        onOpenAudiobook = onOpenAudiobook,
+        modifier = modifier
+    )
+}

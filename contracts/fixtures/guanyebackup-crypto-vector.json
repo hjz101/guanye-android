@@ -1,0 +1,20 @@
+{
+  "description": "Authentic Apple CryptoKit AES-256-GCM golden vector for .guanyebackup LocalBackupCrypto",
+  "magicAscii": "GYBKENC1",
+  "magicHex": "4759424b454e4331",
+  "kdf": "iterative-sha256",
+  "kdfInitial": "SHA256(UTF8(password.trim()) || salt)",
+  "kdfLoopIterations": 10000,
+  "kdfTotalSha256Calls": 10001,
+  "password": "Guanye-Test-2026",
+  "passwordWithWhitespace": "  Guanye-Test-2026\n",
+  "saltHex": "00112233445566778899aabbccddeeff",
+  "derivedKeyHex": "11725db5239bdcea4e835413d6d7e994db4af3ae4be900dae7d63595c94c3dde",
+  "nonceHex": "a1b2c3d4e5f60718293a4b5c",
+  "plaintextAscii": "PK\u0003\u0004guanye-backup-vector",
+  "plaintextHex": "504b03046775616e79652d6261636b75702d766563746f72",
+  "ciphertextHex": "67f6c787ef312cf1cc2290cde601e0b4de7f252f760b5ec5",
+  "tagHex": "cc6e35c3c4efa7322269767ffeba644e",
+  "envelopeHex": "4759424b454e433100112233445566778899aabbccddeeffa1b2c3d4e5f60718293a4b5c67f6c787ef312cf1cc2290cde601e0b4de7f252f760b5ec5cc6e35c3c4efa7322269767ffeba644e",
+  "envelopeByteLength": 76
+}

@@ -1,0 +1,187 @@
+{
+  "schemaVersion": 4,
+  "exportedAt": "2026-12-22T12:00:00Z",
+  "books": [
+    {
+      "id": "A1B2C3D4-E5F6-4789-ABCD-000000000001",
+      "title": "诡秘之主",
+      "author": "爱潜水的乌贼",
+      "intro": "蒸汽与机械的浪潮中，谁能触及非凡？",
+      "sourceTypeRaw": "legadoSource",
+      "sourceIdentifier": "https://demo.example.com",
+      "bookURL": "https://demo.example.com/book/1001",
+      "tocURL": "https://demo.example.com/book/1001/toc",
+      "coverRemoteURL": "https://demo.example.com/covers/1001.jpg",
+      "currentChapterIndex": 12,
+      "currentCharOffset": 420,
+      "audioResumeSeconds": 0,
+      "audioProgressVersion": 1,
+      "totalChapters": 1432,
+      "isPinned": true,
+      "shelfGroup": "奇幻",
+      "lastReadAt": "2026-12-22T11:30:00Z",
+      "bookmarks": [
+        {
+          "id": "A1B2C3D4-E5F6-4789-ABCD-100000000001",
+          "chapterIndex": 12,
+          "chapterTitle": "第十三章 占卜俱乐部",
+          "charOffset": 420,
+          "excerpt": "绯红的月光照在斑驳的窗台上。",
+          "note": "伏笔回收",
+          "createdAt": "2026-12-22T11:25:00Z",
+          "positionKindRaw": "textUTF16"
+        }
+      ],
+      "readingStatusRaw": "reading",
+      "fattenTargetChapters": null
+    },
+    {
+      "id": "A1B2C3D4-E5F6-4789-ABCD-000000000002",
+      "title": "本地样例小说",
+      "author": "本地导入",
+      "intro": "共 5 章",
+      "sourceTypeRaw": "localTXT",
+      "sourceIdentifier": "A1B2C3D4-E5F6-4789-ABCD-000000000002",
+      "bookURL": "txt-chapters-sample.txt",
+      "tocURL": "",
+      "coverRemoteURL": null,
+      "currentChapterIndex": 2,
+      "currentCharOffset": 18,
+      "audioResumeSeconds": 0,
+      "audioProgressVersion": 1,
+      "totalChapters": 5,
+      "isPinned": false,
+      "shelfGroup": "",
+      "lastReadAt": "2026-12-21T20:15:00Z",
+      "bookmarks": [],
+      "txtChapterConfiguration": {
+        "rule": {
+          "automatic": {}
+        }
+      },
+      "txtDirectoryIdentity": {
+        "rule": {
+          "automatic": {}
+        },
+        "fileSHA256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "directorySHA256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+      },
+      "coverLocalPath": null,
+      "localChapters": [
+        {
+          "index": 0,
+          "title": "序言",
+          "url": "",
+          "byteOffset": 0,
+          "byteLength": 77
+        }
+      ],
+      "readingStatusRaw": "fattening",
+      "fattenTargetChapters": 50
+    }
+  ],
+  "bookSources": [
+    {
+      "sourceURL": "https://demo.example.com",
+      "name": "示例文学源",
+      "groupName": "精选",
+      "enabled": true,
+      "rawJSON": "{\"bookSourceUrl\":\"https://demo.example.com\",\"bookSourceName\":\"示例文学源\",\"bookSourceType\":0,\"enabled\":true}"
+    }
+  ],
+  "replaceRules": [
+    {
+      "name": "去除广告水印",
+      "pattern": "【最新章节请访问.*?】",
+      "replacement": "",
+      "isRegex": true,
+      "isEnabled": true,
+      "scope": ""
+    }
+  ],
+  "themes": {
+    "customPacks": [],
+    "activePackID": "builtin.mistCeladon",
+    "readerPackID": null,
+    "bookThemeBindings": {
+      "A1B2C3D4-E5F6-4789-ABCD-000000000001": "builtin.midnightPrism"
+    },
+    "assetsBase64": null
+  },
+  "notes": [
+    {
+      "id": "A1B2C3D4-E5F6-4789-ABCD-200000000001",
+      "bookID": "A1B2C3D4-E5F6-4789-ABCD-000000000001",
+      "chapterIndex": 12,
+      "paragraphIndex": 3,
+      "paragraphExcerpt": "绯红的月光照在斑驳的窗台上。",
+      "content": "经典意象首次出现",
+      "highlightColorHex": "#0D9488",
+      "bookTitle": "诡秘之主",
+      "chapterTitle": "第十三章 占卜俱乐部",
+      "createdAt": "2026-12-22T11:26:00Z"
+    }
+  ],
+  "readingSessions": [
+    {
+      "id": "A1B2C3D4-E5F6-4789-ABCD-300000000001",
+      "bookID": "A1B2C3D4-E5F6-4789-ABCD-000000000001",
+      "bookTitle": "诡秘之主",
+      "dayKey": "2026-12-22",
+      "durationSeconds": 1800,
+      "recordedAt": "2026-12-22T11:30:00Z",
+      "activityKindRaw": "reading",
+      "startedAt": "2026-12-22T11:00:00Z"
+    }
+  ],
+  "pendingTXTRecoveries": [],
+  "preferences": {
+    "chapterPreloadCount": 2,
+    "tabBarFourPlusOneEnabled": true,
+    "eyeCare": {
+      "isEnabled": false,
+      "scopeRaw": "readerOnly",
+      "colorTemperature": 0.35,
+      "tintIntensity": 0.25,
+      "eInkEnabled": false,
+      "eInkContrast": 1.15,
+      "eInkHighContrastPaper": false,
+      "eInkAutoFlashTransition": true
+    },
+    "animationBindings": {
+      "launchEnabled": true,
+      "launchActiveID": "builtin.pageTurn",
+      "launchThemeBindings": {},
+      "loadingActiveID": "builtin.loader.flipBook",
+      "loadingIndicatorSizeRaw": "regular",
+      "loadingCustomText": "",
+      "loadingThemeBindings": {}
+    },
+    "journalBoardEntries": [],
+    "customJournalWidgets": []
+  },
+  "extendedData": {
+    "readerSettings": {
+      "appSkinRaw": "mistCeladon",
+      "fontFamilyRaw": "songti",
+      "fontSize": 19.0,
+      "lineSpacing": 10.0,
+      "paragraphSpacing": 14.0,
+      "leftMargin": 22.0,
+      "rightMargin": 22.0,
+      "firstLineIndentEnabled": true,
+      "landscapeDualColumnEnabled": true,
+      "verticalWritingEnabled": false,
+      "volumeKeyPagingEnabled": true
+    },
+    "webNovelSmartFormat": {
+      "isEnabled": true,
+      "stripAuthorPS": false,
+      "stripSiteWatermarks": true,
+      "cleanEntitiesAndInvisible": true,
+      "splitDialogue": false,
+      "normalizePunctuation": true,
+      "normalizeQuotesAndDashes": true
+    }
+  }
+}

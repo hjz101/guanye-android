@@ -1,0 +1,272 @@
+{
+  "id": "fixture.mist-celadon-v5",
+  "version": 5,
+  "name": "青岚琉璃 · 契约样例",
+  "tagline": "Schema v5 黄金测试样例（含双模语义令牌、九宫格、四态图标与详情页配置）",
+  "isBuiltIn": false,
+  "baseSkin": "mistCeladon",
+  "surfaceTokens": {
+    "canvasTint": {
+      "light": "#F2F8F6",
+      "dark": "#0A1412"
+    },
+    "glassTint": {
+      "light": "#0D9488",
+      "dark": "#2DD4BF"
+    },
+    "cardSurface": {
+      "light": "#FFFFFF",
+      "dark": "#13221F"
+    },
+    "cardBorder": {
+      "light": "#C7E2DC",
+      "dark": "#25403B"
+    },
+    "specularHighlightEnabled": true,
+    "specularRimIntensity": 0.32
+  },
+  "chrome": {
+    "accentHex": "#0D9488",
+    "canvasTintHex": "#F2F8F6",
+    "darkAccentHex": "#2DD4BF",
+    "darkCanvasTintHex": "#0A1412",
+    "cardSurfaceHex": "#FFFFFF",
+    "darkCardSurfaceHex": "#13221F",
+    "inkPrimaryHex": "#122420",
+    "darkInkPrimaryHex": "#EBF7F4",
+    "cardBorderHex": "#C7E2DC",
+    "darkCardBorderHex": "#25403B",
+    "backgroundImageFilename": "bg_light.jpg",
+    "darkBackgroundImageFilename": "bg_dark.jpg",
+    "landscapeBackgroundImageFilename": "bg_land_light.jpg",
+    "darkLandscapeBackgroundImageFilename": "bg_land_dark.jpg",
+    "themeBadgeImageFilename": "theme_badge.png",
+    "backgroundBlur": 6.0,
+    "backgroundOverlayOpacity": 0.58,
+    "cardCornerRadius": 20.0,
+    "cardOpacity": 0.94,
+    "glassStyle": "regular",
+    "glassTintHex": "#0D9488",
+    "darkGlassTintHex": "#2DD4BF",
+    "glassTintOpacity": 0.12,
+    "titleFontStyle": "bookSerif",
+    "listDensity": "standard",
+    "canvasGlowIntensity": 0.25,
+    "defaultCoverLightFilenames": [
+      "cover_light_1.jpg",
+      "cover_light_2.jpg"
+    ],
+    "defaultCoverDarkFilenames": [
+      "cover_dark_1.jpg",
+      "cover_dark_2.jpg"
+    ],
+    "forceDefaultCover": false,
+    "tabWallpaperOverrides": {
+      "bookshelf": {
+        "lightImageFilename": "shelf_light.jpg",
+        "darkImageFilename": "shelf_dark.jpg",
+        "blur": 4.0,
+        "overlayOpacity": 0.5
+      }
+    },
+    "settingsCard": {
+      "iconBadgeStyle": "glassCircle",
+      "titleColorHex": "#122420",
+      "subtitleColorHex": "#476660",
+      "cardTintHex": "#FFFFFF",
+      "cardOpacity": 0.92,
+      "borderColorHex": "#C7E2DC",
+      "borderWidth": 0.8,
+      "backgroundImageFilename": null,
+      "backgroundImageOpacity": 0.24,
+      "nineSlice": {
+        "isEnabled": true,
+        "lightImageFilename": "card_9_light.png",
+        "darkImageFilename": "card_9_dark.png",
+        "mode": "nineSlice",
+        "sliceInsets": {
+          "top": 18.0,
+          "left": 18.0,
+          "bottom": 18.0,
+          "right": 18.0
+        },
+        "opacity": 0.88
+      },
+      "decorationSVG": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><circle cx=\"48\" cy=\"16\" r=\"6\" fill=\"{{accent}}\" opacity=\"0.3\"/></svg>",
+      "decorationPosition": "topTrailing",
+      "ornamentDisplayMode": "cornerPerch",
+      "ornamentCSS": ".card-ornament { opacity: 0.65; }",
+      "iconBadgeCSS": ".icon-badge { border-radius: 10px; }",
+      "customCSS": null
+    }
+  },
+  "readerPaper": {
+    "backgroundImageFilename": "paper_light.jpg",
+    "darkBackgroundImageFilename": "paper_dark.jpg",
+    "backgroundBlur": 0.0,
+    "backgroundTileMode": false,
+    "backgroundOverlayOpacity": 0.72,
+    "texture": "xuanPaper",
+    "textureIntensity": 0.3,
+    "linkPaperColors": true,
+    "lightBackgroundHex": "#EFF6F2",
+    "lightTextHex": "#182822",
+    "darkBackgroundHex": "#0A1411",
+    "darkTextHex": "#CBE0D8",
+    "dialogueColorHex": "#0F766E",
+    "dialogueHighlightStyle": "bookQuoteBar",
+    "dialogueBubbleStripQuotes": true,
+    "immersiveEffects": {
+      "thoughtBubblesEnabled": true,
+      "systemAndLetterCardsEnabled": true,
+      "poetryCardsEnabled": true,
+      "sceneTransitionDividersEnabled": true,
+      "hotParagraphGlowBarEnabled": false,
+      "emotionVolumeEnabled": false
+    },
+    "ttsHighlightStyle": "tintPill",
+    "ttsHighlightHex": "#14B8A6"
+  },
+  "chapterTitle": {
+    "alignment": "center",
+    "sizeDelta": 5.0,
+    "colorHex": "#0D9488",
+    "decoration": "thinLine",
+    "topSpacing": 10.0,
+    "bottomSpacing": 20.0,
+    "splitChapterNumber": true,
+    "fontFamily": "songti",
+    "isBold": true,
+    "dropCapEnabled": false
+  },
+  "commentStyle": {
+    "bubbleStyle": "capsule",
+    "bubbleFillHex": "#0D9488",
+    "bubbleTextHex": "#FFFFFF",
+    "bubbleBorderHex": "#0F766E",
+    "bubbleCornerRadius": 8.0,
+    "bubbleFontScale": 0.72,
+    "bubbleOpacity": 0.92,
+    "bubbleShowIcon": true,
+    "minHotCommentCount": 2,
+    "godCommentStyle": "tintedCard",
+    "godCommentMaxLines": 3,
+    "godCommentMaxCount": 2,
+    "bubbleScale": 1.0,
+    "bubbleWidth": 0.0,
+    "bubbleHeight": 0.0,
+    "bubbleTextSize": 0.0,
+    "bubbleTextOffsetX": 0.0,
+    "bubbleTextOffsetY": 0.0,
+    "bubbleBaselineOffset": 0.0,
+    "chapterBar": {
+      "isEnabled": true,
+      "style": "liquidGlass",
+      "previewCount": 3,
+      "cornerRadius": 18.0,
+      "fillOpacity": 0.62,
+      "fillColorHex": null,
+      "borderColorHex": null,
+      "borderWidth": 0.8,
+      "accentColorHex": "#0D9488",
+      "textColorHex": null,
+      "showAuthorAndLikes": true,
+      "headerTitle": "本章说",
+      "decorationSVG": null,
+      "customCSS": null
+    }
+  },
+  "headerFooter": {
+    "headerLeft": "chapterTitle",
+    "headerCenter": "none",
+    "headerRight": "progressPercent",
+    "footerLeft": "progressPercent",
+    "footerCenter": "none",
+    "footerRight": "timeAndBattery",
+    "fontSize": 11.0,
+    "opacity": 0.48,
+    "showHeaderDivider": false,
+    "chromeStyle": "glassCapsule",
+    "progressBarStyle": "hairline",
+    "layoutMode": "classicGrid",
+    "freeWidgets": [
+      {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "kind": "chapterTitle",
+        "xRatio": 0.0,
+        "yRatio": 0.0,
+        "anchor": "leading",
+        "fontSize": 11.0,
+        "opacity": 0.55,
+        "rotationDegrees": 0.0,
+        "widthRatio": 0.65,
+        "customText": null,
+        "customDateFormat": null
+      }
+    ],
+    "firstPageWidgets": [],
+    "useSeparateFirstPageLayout": false,
+    "headerHeight": 28.0,
+    "footerHeight": 26.0,
+    "progressBarHeight": 2.0,
+    "progressBarCornerRadius": 1.0,
+    "progressBarWidthRatio": 1.0,
+    "progressBarFillColorHex": "#0D9488",
+    "progressBarTrackColorHex": null
+  },
+  "typographyPreset": {
+    "fontFamily": "songti",
+    "customFontPostScriptName": null,
+    "fontSize": 19.0,
+    "lineSpacing": 10.0,
+    "paragraphSpacing": 14.0,
+    "horizontalMargin": 22.0,
+    "leftMargin": 22.0,
+    "rightMargin": 22.0,
+    "firstLineIndentEnabled": true,
+    "letterSpacing": 0.4,
+    "verticalMarginTop": 14.0,
+    "verticalMarginBottom": 14.0,
+    "textAlignment": "justified"
+  },
+  "iconOverrides": {
+    "tabBookshelf": {
+      "symbolName": "books.vertical",
+      "imageFilename": "icon_bookshelf_light.png",
+      "selectedImageFilename": "icon_bookshelf_light_sel.png",
+      "darkImageFilename": "icon_bookshelf_dark.png",
+      "darkSelectedImageFilename": "icon_bookshelf_dark_sel.png",
+      "useOriginalColors": true
+    },
+    "tabSearch": {
+      "symbolName": "magnifyingglass",
+      "imageFilename": "icon_search.png",
+      "selectedImageFilename": null,
+      "darkImageFilename": null,
+      "darkSelectedImageFilename": null,
+      "useOriginalColors": false
+    }
+  },
+  "chapterTitleCSS": ".chapter-title { border-bottom: 1px solid var(--accent); padding-bottom: 6px; }",
+  "commentBubbleCSS": ".comment-bubble { border-radius: 999px; }",
+  "godCommentCSS": ".god-comment { border-left: 3px solid var(--accent); }",
+  "bookDetail": {
+    "layoutStyle": "bento",
+    "autoPreloadTOC": true,
+    "enableAICharacters": true,
+    "showWordCount": true,
+    "showChapterCount": true,
+    "showSourceCount": true,
+    "showStatus": true,
+    "showTags": true,
+    "showTOC": true,
+    "showComments": true,
+    "showIntro": true,
+    "showSources": true,
+    "introLineLimit": 4,
+    "tocPreviewCount": 3,
+    "customCSS": ".bd-page { --layout: bento; }",
+    "htmlTemplate": null,
+    "htmlHeight": 220.0
+  }
+}

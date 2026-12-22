@@ -1,0 +1,454 @@
+package com.novelreader.app
+
+import android.app.Application
+import androidx.room.Room
+import com.novelreader.app.core.model.BookEntity
+import com.novelreader.app.core.model.BookSourceEntity
+import com.novelreader.app.core.model.BookSourceType
+import com.novelreader.app.core.model.ChapterMeta
+import com.novelreader.app.core.model.GuanyeDatabase
+import com.novelreader.app.core.providers.AiEndpointConfig
+import com.novelreader.app.core.providers.AiReadingCompanionService
+import com.novelreader.app.core.providers.AndroidBackstageWebViewFetcher
+import com.novelreader.app.core.providers.AppDiagnosticLogStore
+import com.novelreader.app.core.providers.BilingualDiskCache
+import com.novelreader.app.core.providers.BilingualTranslatorConfig
+import com.novelreader.app.core.providers.BookContentProvider
+import com.novelreader.app.core.providers.BookDescriptor
+import com.novelreader.app.core.providers.BookSourceAiDiagnosticService
+import com.novelreader.app.core.providers.BookshelfUpdateRadarService
+import com.novelreader.app.core.providers.CustomAPIConfig
+import com.novelreader.app.core.providers.CustomAPIProvider
+import com.novelreader.app.core.providers.DiagnosticLogCategory
+import com.novelreader.app.core.providers.LegadoBookSource
+import com.novelreader.app.core.providers.LegadoCookieJar
+import com.novelreader.app.core.providers.LegadoExecutionPool
+import com.novelreader.app.core.providers.LegadoJsSandbox
+import com.novelreader.app.core.providers.LegadoNetworkClient
+import com.novelreader.app.core.providers.LegadoProvider
+import com.novelreader.app.core.providers.MangaOfflineCacheManager
+import com.novelreader.app.core.providers.OfflineDownloadManager
+import com.novelreader.app.core.providers.OpenAiCompatibleTranslator
+import com.novelreader.app.core.providers.SilentFailoverTracker
+import com.novelreader.app.core.providers.SourceCircuitBreakerStore
+import com.novelreader.app.core.providers.SpoilerFreeRecallService
+import com.novelreader.app.core.providers.WiFiTransferServer
+import com.novelreader.app.core.reader.tts.TtsPlaybackController
+import com.novelreader.app.core.sync.AndroidKeystoreCredentialStore
+import com.novelreader.app.core.sync.CredentialStore
+import com.novelreader.app.core.sync.ReadingWidgetSnapshotStore
+import com.novelreader.app.core.sync.WebDAVBackgroundSyncWorker
+import com.novelreader.app.core.theme.AppAppearanceMode
+import com.novelreader.app.core.theme.CustomFontRegistry
+import com.novelreader.app.core.theme.ExternalThemeImportAdapter
+import com.novelreader.app.core.theme.ThemeAssetStore
+import com.novelreader.app.core.theme.ThemeLiveBridgeCoordinator
+import com.novelreader.app.core.theme.ThemeLiveBridgeStore
+import com.novelreader.app.core.theme.ThemePack
+import com.novelreader.app.feature.bookshelf.WiFiReceivedFileUi
+import com.novelreader.app.feature.bookshelf.WiFiTransferStateHolder
+import com.novelreader.app.feature.settings.AiCompanionSettingsStateHolder
+import com.novelreader.app.feature.settings.CustomApiAndOpdsStateHolder
+import com.novelreader.app.feature.settings.PrivacyLockStateHolder
+import com.novelreader.app.feature.settings.PrivacyLockUiState
+import com.novelreader.app.feature.settings.ThemeStudioStateHolder
+import com.novelreader.app.feature.settings.TranslationAndOcrStateHolder
+import com.novelreader.app.feature.settings.TtsSettingsStateHolder
+import com.novelreader.app.feature.settings.WebDAVSettingsStateHolder
+import com.novelreader.app.system.AppLockController
+import com.novelreader.app.system.GuanyeLiveNotificationManager
+import kotlinx.coroutines.runBlocking
+import java.io.File
+import java.util.UUID
+
+class GuanyeApp : Application() {
+
+    lateinit var database: GuanyeDatabase
+        private set
+
+    lateinit var themeAssetStore: ThemeAssetStore
+        private set
+
+    lateinit var customFontRegistry: CustomFontRegistry
+        private set
+
+    lateinit var liveBridgeCoordinator: ThemeLiveBridgeCoordinator
+        private set
+
+    lateinit var themeStudioStateHolder: ThemeStudioStateHolder
+        private set
+
+    lateinit var localBookImporter: LocalBookImporter
+        private set
+
+    lateinit var credentialStore: CredentialStore
+        private set
+
+    lateinit var legadoCookieJar: LegadoCookieJar
+        private set
+
+    lateinit var legadoNetworkClient: LegadoNetworkClient
+        private set
+
+    lateinit var legadoJsSandbox: LegadoJsSandbox
+        private set
+
+    lateinit var legadoExecutionPool: LegadoExecutionPool
+        private set
+
+    lateinit var sourceCircuitBreaker: SourceCircuitBreakerStore
+        private set
+
+    lateinit var silentFailoverTracker: SilentFailoverTracker
+        private set
+
+    lateinit var updateRadarService: BookshelfUpdateRadarService
+        private set
+
+    lateinit var offlineDownloadManager: OfflineDownloadManager
+        private set
+
+    lateinit var wifiTransferStateHolder: WiFiTransferStateHolder
+        private set
+
+    lateinit var wifiTransferServer: WiFiTransferServer
+        private set
+
+    lateinit var syncCoordinator: AppSyncCoordinator
+        private set
+
+    lateinit var webdavSettingsStateHolder: WebDAVSettingsStateHolder
+        private set
+
+    lateinit var customApiAndOpdsStateHolder: CustomApiAndOpdsStateHolder
+        private set
+
+    lateinit var ttsPlaybackController: TtsPlaybackController
+        private set
+
+    lateinit var ttsSettingsStateHolder: TtsSettingsStateHolder
+        private set
+
+    lateinit var translationOcrStateHolder: TranslationAndOcrStateHolder
+        private set
+
+    lateinit var bilingualDiskCache: BilingualDiskCache
+        private set
+
+    lateinit var mangaOfflineCacheManager: MangaOfflineCacheManager
+        private set
+
+    lateinit var diagnosticLogStore: AppDiagnosticLogStore
+        private set
+
+    lateinit var aiCompanionService: AiReadingCompanionService
+        private set
+
+    lateinit var spoilerFreeRecallService: SpoilerFreeRecallService
+        private set
+
+    lateinit var sourceAiDiagnosticService: BookSourceAiDiagnosticService
+        private set
+
+    lateinit var aiCompanionSettingsStateHolder: AiCompanionSettingsStateHolder
+        private set
+
+    lateinit var appLockController: AppLockController
+        private set
+
+    lateinit var privacyLockStateHolder: PrivacyLockStateHolder
+        private set
+
+    lateinit var widgetSnapshotStore: ReadingWidgetSnapshotStore
+        private set
+
+    lateinit var liveNotificationManager: GuanyeLiveNotificationManager
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        database = Room.databaseBuilder(
+            applicationContext,
+            GuanyeDatabase::class.java,
+            GuanyeDatabase.DATABASE_NAME
+        )
+            .addMigrations(
+                GuanyeDatabase.MIGRATION_1_2,
+                GuanyeDatabase.MIGRATION_2_3
+            )
+            .build()
+
+        diagnosticLogStore = AppDiagnosticLogStore(maxEntries = 500)
+        diagnosticLogStore.info(DiagnosticLogCategory.SYSTEM, "观页应用初始化完成（v0.3.9 · Zero-GMS）")
+
+        themeAssetStore = ThemeAssetStore(File(filesDir, "ThemeAssets"))
+        customFontRegistry = CustomFontRegistry(File(filesDir, "Fonts"))
+
+        val bridgeStore = AppThemeLiveBridgeStore(assetStore = themeAssetStore)
+        liveBridgeCoordinator = ThemeLiveBridgeCoordinator(bridgeStore)
+        themeStudioStateHolder = ThemeStudioStateHolder(
+            initialPacks = ThemePack.builtInPacks,
+            initialFonts = customFontRegistry.listFonts(),
+            liveBridgeCoordinator = liveBridgeCoordinator
+        )
+        bridgeStore.bind(themeStudioStateHolder)
+
+        localBookImporter = LocalBookImporter(
+            database = database,
+            booksRootDir = File(filesDir, "Books"),
+            themeAssetStore = themeAssetStore,
+            customFontRegistry = customFontRegistry
+        )
+
+        credentialStore = AndroidKeystoreCredentialStore(applicationContext)
+        legadoCookieJar = LegadoCookieJar()
+        legadoNetworkClient = LegadoNetworkClient(
+            cookieJar = legadoCookieJar,
+            webViewFetcher = AndroidBackstageWebViewFetcher(applicationContext)
+        )
+        legadoJsSandbox = LegadoJsSandbox()
+        legadoExecutionPool = LegadoExecutionPool()
+        sourceCircuitBreaker = SourceCircuitBreakerStore()
+        silentFailoverTracker = SilentFailoverTracker()
+        updateRadarService = BookshelfUpdateRadarService(pool = legadoExecutionPool)
+
+        offlineDownloadManager = OfflineDownloadManager(maxConcurrent = 3).apply {
+            configureRunner { task ->
+                val book = database.bookDao().getById(task.bookId)
+                    ?: throw IllegalStateException("书籍不存在：${task.bookTitle}")
+                val provider = resolveProviderForBook(book)
+                    ?: throw IllegalStateException("未找到可用书源：${book.sourceIdentifier}")
+                val descriptor = book.toDescriptor()
+                val chapterEntity = database.chapterDao().getChapterByIndex(book.id, task.chapterIndex)
+                val meta = chapterEntity?.toMeta()
+                    ?: ChapterMeta(index = task.chapterIndex, title = task.title, url = task.chapterUrl)
+                val content = provider.fetchContent(descriptor, meta)
+                if (chapterEntity != null) {
+                    database.chapterDao().updateCachedContent(chapterEntity.id, content)
+                }
+                content.toByteArray(Charsets.UTF_8).size.toLong()
+            }
+        }
+
+        wifiTransferStateHolder = WiFiTransferStateHolder()
+        wifiTransferServer = WiFiTransferServer { uploaded ->
+            val lower = uploaded.fileName.lowercase()
+            runCatching {
+                val summary = when {
+                    lower.endsWith(".qtheme") || lower.endsWith(".red") || lower.endsWith(".qitheme") ||
+                        lower.endsWith(".qipreset") || lower.endsWith(".styles") -> {
+                        val imported = ExternalThemeImportAdapter.importAnySupportedFile(
+                            file = uploaded.tempFile,
+                            assetStore = themeAssetStore,
+                            fontRegistry = customFontRegistry
+                        )
+                        themeStudioStateHolder.addImportedPack(imported.pack, activate = true)
+                        "已导入主题：${imported.pack.name}"
+                    }
+                    lower.endsWith(".ttf") || lower.endsWith(".otf") || lower.endsWith(".ttc") -> {
+                        val font = customFontRegistry.importFont(uploaded.tempFile)
+                        themeStudioStateHolder.addImportedFont(font)
+                        "已导入字体：${font.displayName}"
+                    }
+                    else -> {
+                        val book = runBlocking {
+                            localBookImporter.importBookFromFile(uploaded.tempFile, uploaded.fileName)
+                        }
+                        "已导入书架：《${book.title}》"
+                    }
+                }
+                wifiTransferStateHolder.recordReceivedFile(
+                    WiFiReceivedFileUi(
+                        id = UUID.randomUUID().toString(),
+                        fileName = uploaded.fileName,
+                        byteCount = uploaded.byteCount,
+                        statusText = summary
+                    )
+                )
+                diagnosticLogStore.info(DiagnosticLogCategory.PROVIDER, "Wi-Fi 传书接收：${uploaded.fileName}")
+                summary
+            }.also {
+                uploaded.tempFile.delete()
+            }
+        }
+
+        syncCoordinator = AppSyncCoordinator(
+            context = applicationContext,
+            database = database,
+            credentialStore = credentialStore,
+            themeStudioStateHolder = themeStudioStateHolder
+        )
+        WebDAVBackgroundSyncWorker.registeredHost = syncCoordinator
+
+        webdavSettingsStateHolder = WebDAVSettingsStateHolder(
+            initialState = syncCoordinator.initialWebDavUiState()
+        )
+        customApiAndOpdsStateHolder = CustomApiAndOpdsStateHolder().apply {
+            updateCustomApiBaseUrl(syncCoordinator.savedCustomApiBaseUrl())
+            updateCustomApiToken(syncCoordinator.savedCustomApiToken())
+        }
+
+        ttsPlaybackController = TtsPlaybackController()
+        ttsSettingsStateHolder = TtsSettingsStateHolder()
+        translationOcrStateHolder = TranslationAndOcrStateHolder()
+        bilingualDiskCache = BilingualDiskCache(File(cacheDir, "BilingualCache"))
+        mangaOfflineCacheManager = MangaOfflineCacheManager(File(cacheDir, "MangaCache"))
+
+        aiCompanionService = AiReadingCompanionService()
+        spoilerFreeRecallService = SpoilerFreeRecallService(aiCompanionService)
+        sourceAiDiagnosticService = BookSourceAiDiagnosticService(aiCompanionService)
+        aiCompanionSettingsStateHolder = AiCompanionSettingsStateHolder()
+
+        appLockController = AppLockController(
+            context = applicationContext,
+            onPrivacyLockStateChanged = { locked ->
+                updateRadarService.setPrivacyLocked(locked)
+                offlineDownloadManager.setPrivacyLocked(locked)
+                diagnosticLogStore.info(
+                    DiagnosticLogCategory.SYSTEM,
+                    if (locked) "隐私锁已触发：已中断后台追更与缓存" else "隐私锁已解锁"
+                )
+            }
+        )
+        val initialLock = appLockController.state.value
+        privacyLockStateHolder = PrivacyLockStateHolder(
+            initialState = PrivacyLockUiState(
+                biometricLockEnabled = initialLock.biometricEnabled,
+                autoLockGraceSeconds = initialLock.autoLockGraceSeconds,
+                flagSecureScreenshotShield = initialLock.flagSecureEnabled,
+                abortRadarOnLock = true
+            )
+        )
+
+        widgetSnapshotStore = ReadingWidgetSnapshotStore.forContext(applicationContext)
+        liveNotificationManager = GuanyeLiveNotificationManager(applicationContext)
+    }
+
+    fun currentAiEndpointConfig(): AiEndpointConfig {
+        val state = aiCompanionSettingsStateHolder.uiState.value
+        return AiEndpointConfig(
+            endpointUrl = state.endpointUrl.trim(),
+            apiKey = state.apiKey.trim(),
+            model = state.modelName.trim().ifBlank { "gpt-4o-mini" },
+            temperature = state.temperature.toDouble(),
+            spoilerFreeGuardEnabled = state.spoilerFreeGuardEnabled
+        )
+    }
+
+    fun decodeLegadoSource(entity: BookSourceEntity): LegadoBookSource? =
+        runCatching { LegadoBookSource.decodeSources(entity.rawJSON).firstOrNull() }.getOrNull()
+
+    fun createLegadoProvider(source: LegadoBookSource): LegadoProvider = LegadoProvider(
+        source = source,
+        networkClient = legadoNetworkClient,
+        jsSandbox = legadoJsSandbox,
+        executionPool = legadoExecutionPool
+    )
+
+    fun createCustomApiProvider(): CustomAPIProvider? {
+        val state = customApiAndOpdsStateHolder.uiState.value
+        val base = state.customApiBaseUrl.trim()
+        if (base.isEmpty()) return null
+        return CustomAPIProvider(
+            config = CustomAPIConfig(baseUrl = base, bearerToken = state.customApiBearerToken.trim())
+        )
+    }
+
+    fun createBilingualTranslator(): OpenAiCompatibleTranslator? {
+        val cfg = translationOcrStateHolder.uiState.value
+        if (!cfg.isTranslationConfigured) return null
+        return OpenAiCompatibleTranslator(
+            config = BilingualTranslatorConfig(
+                endpointUrl = cfg.apiEndpoint.trim(),
+                apiKey = cfg.apiKey.trim(),
+                model = cfg.modelName.trim().ifBlank { "gpt-4o-mini" }
+            ),
+            diskCache = bilingualDiskCache
+        )
+    }
+
+    suspend fun resolveProviderForBook(book: BookEntity): BookContentProvider? {
+        if (book.sourceType == BookSourceType.CUSTOM_API) {
+            return createCustomApiProvider()
+        }
+        if (book.sourceType.isLegadoBacked) {
+            val entity = database.bookSourceDao().getByUrl(book.sourceIdentifier) ?: return null
+            val decoded = decodeLegadoSource(entity) ?: return null
+            return createLegadoProvider(decoded)
+        }
+        return null
+    }
+
+    override fun onTerminate() {
+        liveBridgeCoordinator.stop()
+        wifiTransferServer.stop()
+        updateRadarService.cancel()
+        ttsPlaybackController.stop()
+        super.onTerminate()
+    }
+}
+
+internal fun BookEntity.toDescriptor(): BookDescriptor = BookDescriptor(
+    id = id,
+    title = title,
+    sourceType = sourceType,
+    sourceIdentifier = sourceIdentifier,
+    bookUrl = bookURL,
+    tocUrl = tocURL
+)
+
+/**
+ * Bridges [ThemeLiveBridgeCoordinator] HTTP live-authoring mutations directly into
+ * [ThemeStudioStateHolder] so `guanye-theme-mcp` edits render in real time on device.
+ */
+private class AppThemeLiveBridgeStore(
+    override val assetStore: ThemeAssetStore
+) : ThemeLiveBridgeStore {
+
+    @Volatile
+    private var holder: ThemeStudioStateHolder? = null
+
+    fun bind(stateHolder: ThemeStudioStateHolder) {
+        holder = stateHolder
+    }
+
+    override var appearanceMode: AppAppearanceMode
+        get() = holder?.uiState?.value?.appearanceMode ?: AppAppearanceMode.SYSTEM
+        set(value) {
+            holder?.selectAppearanceMode(value)
+        }
+
+    override val activePack: ThemePack
+        get() = holder?.uiState?.value?.activePack ?: ThemePack.builtInPacks.first()
+
+    override val allPacks: List<ThemePack>
+        get() = holder?.uiState?.value?.allPacks ?: ThemePack.builtInPacks
+
+    override val customPacks: List<ThemePack>
+        get() = holder?.uiState?.value?.customPacks ?: emptyList()
+
+    override fun duplicatePack(source: ThemePack, name: String, activateGlobal: Boolean): ThemePack {
+        val copy = source.copy(
+            id = "live-${UUID.randomUUID().toString().take(8)}",
+            name = name,
+            isBuiltIn = false
+        )
+        holder?.addImportedPack(copy, activate = activateGlobal)
+        return copy
+    }
+
+    override fun updatePack(pack: ThemePack, pruneOrphans: Boolean): Boolean {
+        val stateHolder = holder ?: return false
+        stateHolder.addImportedPack(pack, activate = true)
+        if (pruneOrphans) {
+            val referenced = stateHolder.uiState.value.allPacks
+                .flatMapTo(mutableSetOf()) { it.referencedAssetFilenames }
+            assetStore.pruneOrphans(referenced)
+        }
+        return true
+    }
+
+    override fun selectPack(packId: String) {
+        holder?.selectPack(packId)
+    }
+}

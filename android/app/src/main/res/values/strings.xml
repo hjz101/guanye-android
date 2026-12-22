@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_daily_quote_label">观页 · 每日金句</string>
+    <string name="widget_daily_quote_description">展示今日阅读金句与阅读时长进度</string>
+    <string name="widget_recent_reading_label">观页 · 最近在读</string>
+    <string name="widget_recent_reading_description">一键续读最近阅读书籍并查看进度</string>
+    <string name="tile_continue_reading_label">继续阅读</string>
+    <string name="tile_quick_listen_label">一键听书</string>
+</resources>
