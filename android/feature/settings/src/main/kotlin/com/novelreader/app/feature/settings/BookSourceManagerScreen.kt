@@ -1,5 +1,6 @@
 package com.novelreader.app.feature.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -102,6 +103,10 @@ fun BookSourceManagerScreen(
 
     var debuggingSource by remember { mutableStateOf<BookSourceEntity?>(null) }
     var showImportDialog by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = debuggingSource != null) {
+        debuggingSource = null
+    }
 
     debuggingSource?.let { target ->
         BookSourceRuleDebuggerScreen(

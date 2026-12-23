@@ -1,5 +1,6 @@
 package com.novelreader.app.feature.discover
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -140,6 +141,9 @@ fun BookDetailScreen(
     modifier: Modifier = Modifier
 ) {
     HideMainDockEffect(active = true, dockVisibility = dockVisibility)
+    BackHandler {
+        if (state.isSourcePickerVisible) onDismissSourcePicker() else onBack()
+    }
     val palette = LocalAppSkinPalette.current
     val book = state.selectedResult
 

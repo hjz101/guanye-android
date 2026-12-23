@@ -128,4 +128,36 @@ class BookshelfStateTest {
         holder.cycleLayoutMode()
         assertEquals(BookshelfLayoutMode.GRID, holder.uiState.value.layoutMode)
     }
+
+    @Test
+    fun inlineSearchFiltersByTitleAndAuthorAndDismissClearsQuery() {
+        val holder = BookshelfStateHolder(sampleBooks())
+        assertFalse(holder.uiState.value.isSearchBarVisible)
+        assertEquals("3 册", holder.uiState.value.scopeLabel(null))
+        assertEquals(1, holder.uiState.value.mediaCount(BookMediaCategory.NOVEL))
+        assertEquals(1, holder.uiState.value.mediaCount(BookMediaCategory.MANGA))
+        assertEquals(1, holder.uiState.value.mediaCount(BookMediaCategory.AUDIO))
+        assertEquals(0, holder.uiState.value.mediaCount(BookMediaCategory.VIDEO))
+
+        holder.toggleSearchBar()
+        assertTrue(holder.uiState.value.isSearchBarVisible)
+
+        holder.updateSearchQuery("刘慈欣")
+        assertEquals(listOf("b3"), holder.uiState.value.displayedBooks.map { it.id })
+
+        holder.updateSearchQuery("海贼")
+        assertEquals(listOf("b2"), holder.uiState.value.displayedBooks.map { it.id })
+
+        holder.dismissSearchBar()
+        assertFalse(holder.uiState.value.isSearchBarVisible)
+        assertEquals("", holder.uiState.value.searchQuery)
+        assertEquals(3, holder.uiState.value.displayedBooks.size)
+
+        holder.selectCategory(BookMediaCategory.MANGA)
+        assertEquals("漫画", holder.uiState.value.scopeLabel(null))
+        assertEquals("我的合集 · 漫画", holder.uiState.value.scopeLabel("我的合集"))
+
+        holder.selectCategory(null)
+        assertEquals("我的合集", holder.uiState.value.scopeLabel("我的合集"))
+    }
 }

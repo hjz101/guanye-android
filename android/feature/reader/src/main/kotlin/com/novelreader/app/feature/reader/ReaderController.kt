@@ -163,7 +163,11 @@ data class ReaderUiState(
     val aiErrorMessage: String? = null,
     val characters: List<CharacterEntity> = emptyList(),
     val foreshadowings: List<ForeshadowingEntity> = emptyList(),
-    val worldbuildingEntries: List<WorldbuildingEntryEntity> = emptyList()
+    val worldbuildingEntries: List<WorldbuildingEntryEntity> = emptyList(),
+    // Long-press paragraph action dock & highlight state
+    val selectedParagraphExcerpt: String? = null,
+    val selectedParagraphHighlightHex: String? = null,
+    val paragraphHighlights: Map<String, String> = emptyMap()
 ) {
     val currentPageSlice: PageSlice?
         get() = pages.getOrNull(currentPageIndex)
@@ -196,6 +200,9 @@ data class ReaderUiState(
 
     val enabledRuleCount: Int
         get() = replaceRules.count { it.isEnabled } + highlightRules.count { it.isEnabled }
+
+    val totalChapterCommentCount: Int
+        get() = chapterComments.anchors.sumOf { it.count.coerceAtLeast(1) }
 }
 
 /**
@@ -427,13 +434,25 @@ class ReaderController(
         _state.update { it.copy(statusBannerMessage = null) }
     }
 
+    fun showStatusBanner(message: String) {
+        if (message.isBlank()) return
+        _state.update { it.copy(statusBannerMessage = message) }
+    }
+
     fun toggleHud() {
         _state.update {
-            val nextVisible = !it.isHudVisible
-            it.copy(
-                isHudVisible = nextVisible,
-                activeSheet = if (nextVisible) it.activeSheet else ReaderSheetMode.NONE
-            )
+            when {
+                it.selectedParagraphExcerpt != null -> it.copy(
+                    selectedParagraphExcerpt = null,
+                    selectedParagraphHighlightHex = null,
+                    isHudVisible = false
+                )
+                it.activeSheet != ReaderSheetMode.NONE -> it.copy(
+                    activeSheet = ReaderSheetMode.NONE,
+                    isHudVisible = false
+                )
+                else -> it.copy(isHudVisible = !it.isHudVisible)
+            }
         }
     }
 
@@ -441,13 +460,23 @@ class ReaderController(
         _state.update {
             it.copy(
                 isHudVisible = visible,
-                activeSheet = if (visible) it.activeSheet else ReaderSheetMode.NONE
+                activeSheet = if (visible) it.activeSheet else ReaderSheetMode.NONE,
+                selectedParagraphExcerpt = if (visible) null else it.selectedParagraphExcerpt,
+                selectedParagraphHighlightHex = if (visible) null else it.selectedParagraphHighlightHex
             )
         }
     }
 
     fun openSheet(sheet: ReaderSheetMode) {
-        _state.update { it.copy(isHudVisible = true, activeSheet = sheet) }
+        _state.update {
+            val openingModal = sheet != ReaderSheetMode.NONE
+            it.copy(
+                isHudVisible = if (openingModal) false else it.isHudVisible,
+                activeSheet = sheet,
+                selectedParagraphExcerpt = if (openingModal) null else it.selectedParagraphExcerpt,
+                selectedParagraphHighlightHex = if (openingModal) null else it.selectedParagraphHighlightHex
+            )
+        }
         if (sheet == ReaderSheetMode.BILINGUAL_TRANSLATION && _state.value.bilingualPairs.isEmpty()) {
             requestBilingualTranslation()
         }
@@ -456,6 +485,79 @@ class ReaderController(
     fun closeSheet() {
         _state.update { it.copy(activeSheet = ReaderSheetMode.NONE) }
     }
+
+    fun extractFocusedParagraphExcerpt(): String {
+        val cur = _state.value
+        val lines = cur.currentPageText
+            .lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toList()
+        val bodyParagraph = lines.firstOrNull { it != cur.currentChapterTitle.trim() && it.length >= 4 }
+            ?: lines.firstOrNull()
+            ?: cur.currentChapterTitle
+        return bodyParagraph.take(160)
+    }
+
+    fun selectParagraph(excerpt: String) {
+        val cleaned = excerpt.trim()
+        if (cleaned.isEmpty()) return
+        val curChapter = _state.value.currentChapterIndex
+        val key = paragraphHighlightKey(curChapter, cleaned)
+        _state.update {
+            it.copy(
+                selectedParagraphExcerpt = cleaned,
+                selectedParagraphHighlightHex = it.paragraphHighlights[key],
+                isHudVisible = false,
+                activeSheet = ReaderSheetMode.NONE
+            )
+        }
+    }
+
+    fun dismissParagraphDock() {
+        _state.update {
+            it.copy(
+                selectedParagraphExcerpt = null,
+                selectedParagraphHighlightHex = null
+            )
+        }
+    }
+
+    fun toggleParagraphHighlight(color: HighlightInkColor) {
+        val cur = _state.value
+        val excerpt = cur.selectedParagraphExcerpt ?: return
+        val key = paragraphHighlightKey(cur.currentChapterIndex, excerpt)
+        val removing = cur.paragraphHighlights[key].equals(color.hex, ignoreCase = true)
+        val updatedHighlights = if (removing) {
+            cur.paragraphHighlights - key
+        } else {
+            cur.paragraphHighlights + (key to color.hex)
+        }
+        _state.update {
+            it.copy(
+                paragraphHighlights = updatedHighlights,
+                selectedParagraphHighlightHex = if (removing) null else color.hex,
+                statusBannerMessage = if (removing) "已取消段落高亮" else "已用「${color.displayName}」高亮该段"
+            )
+        }
+        if (!removing) {
+            val note = ReaderNoteEntity(
+                bookId = cur.bookId,
+                chapterIndex = cur.currentChapterIndex,
+                paragraphIndex = 0,
+                paragraphExcerpt = excerpt.take(120),
+                content = "【${color.displayName}高亮】",
+                highlightColorHex = color.hex,
+                bookTitle = cur.bookTitle,
+                chapterTitle = cur.currentChapterTitle
+            )
+            _state.update { it.copy(notes = listOf(note) + it.notes) }
+            onSaveNote(note)
+        }
+    }
+
+    private fun paragraphHighlightKey(chapterIndex: Int, excerpt: String): String =
+        "$chapterIndex:${excerpt.trim().hashCode()}"
 
     // MARK: - Phase 3: Comments, Notes, In-Book Search, Inline Correction, Bilingual, Vocabulary
 
@@ -1015,8 +1117,15 @@ class ReaderController(
     fun nextPage(origin: NormalizedPoint? = null): Boolean {
         val cur = _state.value
         val resolvedOrigin = origin ?: NormalizedPoint(0.82f, 0.62f)
-        if (cur.isHudVisible) {
-            setHudVisible(false)
+        if (cur.isHudVisible || cur.selectedParagraphExcerpt != null || cur.activeSheet != ReaderSheetMode.NONE) {
+            _state.update {
+                it.copy(
+                    isHudVisible = false,
+                    activeSheet = ReaderSheetMode.NONE,
+                    selectedParagraphExcerpt = null,
+                    selectedParagraphHighlightHex = null
+                )
+            }
         }
         if (cur.currentPageIndex + 1 < cur.pages.size) {
             val nextIdx = cur.currentPageIndex + 1
@@ -1056,8 +1165,15 @@ class ReaderController(
     fun previousPage(origin: NormalizedPoint? = null): Boolean {
         val cur = _state.value
         val resolvedOrigin = origin ?: NormalizedPoint(0.18f, 0.62f)
-        if (cur.isHudVisible) {
-            setHudVisible(false)
+        if (cur.isHudVisible || cur.selectedParagraphExcerpt != null || cur.activeSheet != ReaderSheetMode.NONE) {
+            _state.update {
+                it.copy(
+                    isHudVisible = false,
+                    activeSheet = ReaderSheetMode.NONE,
+                    selectedParagraphExcerpt = null,
+                    selectedParagraphHighlightHex = null
+                )
+            }
         }
         if (cur.currentPageIndex > 0) {
             val prevIdx = cur.currentPageIndex - 1
@@ -1103,7 +1219,14 @@ class ReaderController(
             origin = NormalizedPoint(0.5f, 0.5f),
             isForward = chapterIndex >= _state.value.currentChapterIndex
         )
-        _state.update { it.copy(activeSheet = ReaderSheetMode.NONE, isHudVisible = false) }
+        _state.update {
+            it.copy(
+                activeSheet = ReaderSheetMode.NONE,
+                isHudVisible = false,
+                selectedParagraphExcerpt = null,
+                selectedParagraphHighlightHex = null
+            )
+        }
     }
 
     fun jumpToPage(pageIndex: Int) {

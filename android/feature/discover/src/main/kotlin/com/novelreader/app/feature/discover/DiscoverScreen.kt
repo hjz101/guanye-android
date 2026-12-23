@@ -1,5 +1,6 @@
 package com.novelreader.app.feature.discover
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -49,6 +50,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -415,6 +418,7 @@ fun DiscoverScreen(
 fun SearchOverlayScreen(
     initialQuery: String = "",
     initialMode: SearchOverlayMode = SearchOverlayMode.ONLINE_AGGREGATE,
+    focusToken: Int = 0,
     aggregatedState: AggregatedSearchUiState? = null,
     localSearchState: LocalLibrarySearchUiState = LocalLibrarySearchUiState(),
     onQueryChange: ((String) -> Unit)? = null,
@@ -439,6 +443,7 @@ fun SearchOverlayScreen(
         state = effectiveState,
         localSearchState = localSearchState,
         initialMode = initialMode,
+        focusToken = focusToken,
         onQueryChange = { next ->
             if (onQueryChange != null) onQueryChange(next)
             else internalHolder.updateQuery(next)
@@ -479,11 +484,21 @@ fun SearchOverlayScreen(
     onClose: () -> Unit,
     localSearchState: LocalLibrarySearchUiState = LocalLibrarySearchUiState(),
     initialMode: SearchOverlayMode = SearchOverlayMode.ONLINE_AGGREGATE,
+    focusToken: Int = 0,
     onSubmitLocalSearch: (String) -> Unit = {},
     onOpenLocalHit: (bookId: String, chapterIndex: Int, charOffset: Int) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
+    BackHandler(onBack = onClose)
     val palette = LocalAppSkinPalette.current
+    val searchFocusRequester = remember { FocusRequester() }
+    val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    LaunchedEffect(focusToken) {
+        runCatching {
+            searchFocusRequester.requestFocus()
+            keyboardController?.show()
+        }
+    }
     var modeName by rememberSaveable(initialMode) { mutableStateOf(initialMode.name) }
     val activeMode = remember(modeName) {
         SearchOverlayMode.entries.firstOrNull { it.name == modeName }
@@ -557,7 +572,9 @@ fun SearchOverlayScreen(
                                     }
                                 }
                             ),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(searchFocusRequester)
                         )
                     }
                     if (state.query.isNotEmpty()) {

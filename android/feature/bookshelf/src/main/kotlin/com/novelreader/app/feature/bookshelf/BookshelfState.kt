@@ -57,18 +57,35 @@ data class BookshelfUiState(
     val selectedCategory: BookMediaCategory? = null,
     val selectedCollectionId: String? = null,
     val selectedCollectionBookIds: Set<String>? = null,
+    val searchQuery: String = "",
+    val isSearchBarVisible: Boolean = false,
     val layoutMode: BookshelfLayoutMode = BookshelfLayoutMode.GRID,
     val sortMode: BookshelfSortMode = BookshelfSortMode.RECENTLY_READ,
     val isCategoryPopoutExpanded: Boolean = false,
     val actionSheetBookId: String? = null
 ) {
+    val inShelfBooks: List<BookEntity>
+        get() = allBooks.filter { it.isInBookshelf }
+
     val displayedBooks: List<BookEntity>
         get() = BookshelfFilterLogic.filterAndSort(
             books = allBooks,
             selectedCategory = selectedCategory,
             sortMode = sortMode,
-            allowedBookIds = selectedCollectionBookIds
+            allowedBookIds = selectedCollectionBookIds,
+            searchQuery = searchQuery
         )
+
+    fun mediaCount(category: BookMediaCategory): Int =
+        inShelfBooks.count { it.resolvedMediaCategory == category }
+
+    fun scopeLabel(activeCollectionName: String? = null): String = when {
+        !activeCollectionName.isNullOrBlank() && selectedCategory != null ->
+            "$activeCollectionName · ${selectedCategory.label}"
+        selectedCategory != null -> selectedCategory.label
+        !activeCollectionName.isNullOrBlank() -> activeCollectionName
+        else -> "${displayedBooks.size} 册"
+    }
 
     val popoutChoices: List<BookMediaCategory?>
         get() = BookMediaCategory.popoutChoices(selectedCategory)
@@ -92,12 +109,17 @@ object BookshelfFilterLogic {
         books: List<BookEntity>,
         selectedCategory: BookMediaCategory?,
         sortMode: BookshelfSortMode,
-        allowedBookIds: Set<String>? = null
+        allowedBookIds: Set<String>? = null,
+        searchQuery: String = ""
     ): List<BookEntity> {
+        val cleanQuery = searchQuery.trim().lowercase()
         val filtered = books.filter { book ->
             book.isInBookshelf &&
                 (selectedCategory == null || book.resolvedMediaCategory == selectedCategory) &&
-                (allowedBookIds == null || book.id in allowedBookIds)
+                (allowedBookIds == null || book.id in allowedBookIds) &&
+                (cleanQuery.isEmpty() ||
+                    book.title.lowercase().contains(cleanQuery) ||
+                    book.author.lowercase().contains(cleanQuery))
         }
         val secondaryComparator: Comparator<BookEntity> = when (sortMode) {
             BookshelfSortMode.RECENTLY_READ -> compareByDescending<BookEntity> { it.lastReadAt }
@@ -144,6 +166,24 @@ class BookshelfStateHolder(
         _uiState.update {
             it.copy(selectedCollectionId = collectionId, selectedCollectionBookIds = bookIds)
         }
+    }
+
+    fun toggleSearchBar() {
+        _uiState.update { state ->
+            val nextVisible = !state.isSearchBarVisible
+            state.copy(
+                isSearchBarVisible = nextVisible,
+                searchQuery = if (nextVisible) state.searchQuery else ""
+            )
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+    }
+
+    fun dismissSearchBar() {
+        _uiState.update { it.copy(isSearchBarVisible = false, searchQuery = "") }
     }
 
     fun toggleCategoryPopout() {

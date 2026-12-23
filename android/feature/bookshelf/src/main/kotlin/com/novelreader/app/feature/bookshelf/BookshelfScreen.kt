@@ -1,10 +1,11 @@
 package com.novelreader.app.feature.bookshelf
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,22 +34,25 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -67,11 +71,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -105,6 +111,7 @@ fun BookshelfScreen(
     onTogglePin: (BookEntity) -> Unit = {},
     onChangeReadingStatus: (BookEntity, BookReadingStatus) -> Unit = { _, _ -> },
     onDeleteBook: (BookEntity) -> Unit = {},
+    onOpenJournal: () -> Unit = {},
     onOpenGlobalSearch: () -> Unit = {},
     onOpenAudioPlayer: (BookEntity) -> Unit = {},
     onStartMangaOfflineCache: (BookEntity) -> Unit = {},
@@ -148,6 +155,11 @@ fun BookshelfScreen(
         state = state,
         onSelectCategory = holder::selectCategory,
         onToggleCategoryPopout = holder::toggleCategoryPopout,
+        onSelectLayoutMode = holder::setLayoutMode,
+        onSelectSortMode = holder::setSortMode,
+        onToggleSearchBar = holder::toggleSearchBar,
+        onSearchQueryChange = holder::updateSearchQuery,
+        onDismissSearchBar = holder::dismissSearchBar,
         onCycleLayoutMode = holder::cycleLayoutMode,
         onCycleSortMode = holder::cycleSortMode,
         onOpenBook = onOpenBook,
@@ -166,6 +178,7 @@ fun BookshelfScreen(
             holder.deleteBook(book.id)
             onDeleteBook(book)
         },
+        onOpenJournal = onOpenJournal,
         onOpenGlobalSearch = onOpenGlobalSearch,
         onOpenAudioPlayer = { book ->
             holder.dismissActionSheet()
@@ -228,9 +241,14 @@ fun BookshelfScreen(
 fun BookshelfScreen(
     state: BookshelfUiState,
     onSelectCategory: (BookMediaCategory?) -> Unit,
-    onToggleCategoryPopout: () -> Unit,
-    onCycleLayoutMode: () -> Unit,
-    onCycleSortMode: () -> Unit,
+    onToggleCategoryPopout: () -> Unit = {},
+    onCycleLayoutMode: () -> Unit = {},
+    onCycleSortMode: () -> Unit = {},
+    onSelectLayoutMode: (BookshelfLayoutMode) -> Unit = { onCycleLayoutMode() },
+    onSelectSortMode: (BookshelfSortMode) -> Unit = { onCycleSortMode() },
+    onToggleSearchBar: () -> Unit = {},
+    onSearchQueryChange: (String) -> Unit = {},
+    onDismissSearchBar: () -> Unit = {},
     onOpenBook: (BookEntity) -> Unit,
     onImportLocalBook: () -> Unit,
     onOpenActionSheet: (BookEntity) -> Unit,
@@ -238,6 +256,7 @@ fun BookshelfScreen(
     onTogglePin: (BookEntity) -> Unit,
     onChangeReadingStatus: (BookEntity, BookReadingStatus) -> Unit,
     onDeleteBook: (BookEntity) -> Unit,
+    onOpenJournal: () -> Unit = {},
     onOpenGlobalSearch: () -> Unit = {},
     onOpenAudioPlayer: (BookEntity) -> Unit = {},
     onStartMangaOfflineCache: (BookEntity) -> Unit = {},
@@ -277,6 +296,58 @@ fun BookshelfScreen(
     var showFattenSheet by remember { mutableStateOf(false) }
     var showCollectionSheet by remember { mutableStateOf(false) }
     var showPosterSheet by remember { mutableStateOf(false) }
+
+    val hasAnyBookshelfOverlay = state.isSearchBarVisible ||
+        state.actionSheetBook != null ||
+        showOfflineDownloads ||
+        showWiFiTransfer ||
+        showHealthSheet ||
+        showFattenSheet ||
+        showCollectionSheet ||
+        showPosterSheet
+
+    BackHandler(enabled = hasAnyBookshelfOverlay) {
+        when {
+            state.actionSheetBook != null -> onDismissActionSheet()
+            showPosterSheet -> showPosterSheet = false
+            showCollectionSheet -> showCollectionSheet = false
+            showFattenSheet -> showFattenSheet = false
+            showHealthSheet -> showHealthSheet = false
+            showWiFiTransfer -> showWiFiTransfer = false
+            showOfflineDownloads -> showOfflineDownloads = false
+            state.isSearchBarVisible -> onDismissSearchBar()
+        }
+    }
+
+    val renderHeader: @Composable () -> Unit = {
+        BookshelfHeader(
+            state = state,
+            collectionState = collectionState,
+            palette = palette,
+            radarRunning = radarState.isRunning,
+            activeDownloadsCount = downloadCenterState.activeTasks.size,
+            onSelectCategory = onSelectCategory,
+            onSelectCollection = onSelectCollectionFilter,
+            onSelectLayoutMode = onSelectLayoutMode,
+            onSelectSortMode = onSelectSortMode,
+            onToggleSearchBar = onToggleSearchBar,
+            onSearchQueryChange = onSearchQueryChange,
+            onDismissSearchBar = onDismissSearchBar,
+            onOpenJournal = onOpenJournal,
+            onStartRadar = onStartRadar,
+            onOpenGlobalSearch = onOpenGlobalSearch,
+            onOpenDownloadCenter = { showOfflineDownloads = true },
+            onOpenWiFiTransfer = { showWiFiTransfer = true },
+            onOpenCollections = { showCollectionSheet = true },
+            onOpenFattenGoals = { showFattenSheet = true },
+            onOpenHealthCheck = {
+                showHealthSheet = true
+                onRunHealthScan()
+            },
+            onOpenBooklistPoster = { showPosterSheet = true },
+            onImportLocalBook = onImportLocalBook
+        )
+    }
     val scrollConnection = dockVisibility?.let { rememberDockScrollCollapseConnection(it) }
     val scrollModifier = if (scrollConnection != null) {
         Modifier.nestedScroll(scrollConnection)
@@ -302,33 +373,16 @@ fun BookshelfScreen(
                                 .statusBarsPadding()
                                 .padding(horizontal = 18.dp)
                         ) {
-                            BookshelfHeader(
-                                state = state,
-                                palette = palette,
-                                radarRunning = radarState.isRunning,
-                                activeDownloadsCount = downloadCenterState.activeTasks.size,
-                                onSelectCategory = onSelectCategory,
-                                onToggleCategoryPopout = onToggleCategoryPopout,
-                                onCycleLayoutMode = onCycleLayoutMode,
-                                onCycleSortMode = onCycleSortMode,
-                                onStartRadar = onStartRadar,
-                                onOpenGlobalSearch = onOpenGlobalSearch,
-                                onOpenDownloadCenter = { showOfflineDownloads = true },
-                                onOpenWiFiTransfer = { showWiFiTransfer = true },
-                                onOpenCollections = { showCollectionSheet = true },
-                                onOpenFattenGoals = { showFattenSheet = true },
-                                onOpenHealthCheck = {
-                                    showHealthSheet = true
-                                    onRunHealthScan()
-                                },
-                                onOpenBooklistPoster = { showPosterSheet = true },
-                                onImportLocalBook = onImportLocalBook
-                            )
+                            renderHeader()
                             Spacer(modifier = Modifier.height(24.dp))
                             BookshelfEmptyCard(
                                 selectedCategory = state.selectedCategory,
                                 palette = palette,
-                                onResetFilter = { onSelectCategory(null) },
+                                onResetFilter = {
+                                    onSelectCategory(null)
+                                    onSelectCollectionFilter(null)
+                                    onDismissSearchBar()
+                                },
                                 onImportLocalBook = onImportLocalBook
                             )
                         }
@@ -352,28 +406,7 @@ fun BookshelfScreen(
                             verticalArrangement = Arrangement.spacedBy(18.dp)
                         ) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
-                                BookshelfHeader(
-                                    state = state,
-                                    palette = palette,
-                                    radarRunning = radarState.isRunning,
-                                    activeDownloadsCount = downloadCenterState.activeTasks.size,
-                                    onSelectCategory = onSelectCategory,
-                                    onToggleCategoryPopout = onToggleCategoryPopout,
-                                    onCycleLayoutMode = onCycleLayoutMode,
-                                    onCycleSortMode = onCycleSortMode,
-                                    onStartRadar = onStartRadar,
-                                    onOpenGlobalSearch = onOpenGlobalSearch,
-                                    onOpenDownloadCenter = { showOfflineDownloads = true },
-                                    onOpenWiFiTransfer = { showWiFiTransfer = true },
-                                    onOpenCollections = { showCollectionSheet = true },
-                                    onOpenFattenGoals = { showFattenSheet = true },
-                                    onOpenHealthCheck = {
-                                        showHealthSheet = true
-                                        onRunHealthScan()
-                                    },
-                                    onOpenBooklistPoster = { showPosterSheet = true },
-                                    onImportLocalBook = onImportLocalBook
-                                )
+                                renderHeader()
                             }
                             items(displayed, key = { it.id }) { book ->
                                 BookshelfGridBookCard(
@@ -404,28 +437,7 @@ fun BookshelfScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
-                                BookshelfHeader(
-                                    state = state,
-                                    palette = palette,
-                                    radarRunning = radarState.isRunning,
-                                    activeDownloadsCount = downloadCenterState.activeTasks.size,
-                                    onSelectCategory = onSelectCategory,
-                                    onToggleCategoryPopout = onToggleCategoryPopout,
-                                    onCycleLayoutMode = onCycleLayoutMode,
-                                    onCycleSortMode = onCycleSortMode,
-                                    onStartRadar = onStartRadar,
-                                    onOpenGlobalSearch = onOpenGlobalSearch,
-                                    onOpenDownloadCenter = { showOfflineDownloads = true },
-                                    onOpenWiFiTransfer = { showWiFiTransfer = true },
-                                    onOpenCollections = { showCollectionSheet = true },
-                                    onOpenFattenGoals = { showFattenSheet = true },
-                                    onOpenHealthCheck = {
-                                        showHealthSheet = true
-                                        onRunHealthScan()
-                                    },
-                                    onOpenBooklistPoster = { showPosterSheet = true },
-                                    onImportLocalBook = onImportLocalBook
-                                )
+                                renderHeader()
                             }
                             items(displayed, key = { it.id }) { book ->
                                 BookshelfListBookRow(
@@ -454,28 +466,7 @@ fun BookshelfScreen(
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             item(key = "header") {
-                                BookshelfHeader(
-                                    state = state,
-                                    palette = palette,
-                                    radarRunning = radarState.isRunning,
-                                    activeDownloadsCount = downloadCenterState.activeTasks.size,
-                                    onSelectCategory = onSelectCategory,
-                                    onToggleCategoryPopout = onToggleCategoryPopout,
-                                    onCycleLayoutMode = onCycleLayoutMode,
-                                    onCycleSortMode = onCycleSortMode,
-                                    onStartRadar = onStartRadar,
-                                    onOpenGlobalSearch = onOpenGlobalSearch,
-                                    onOpenDownloadCenter = { showOfflineDownloads = true },
-                                    onOpenWiFiTransfer = { showWiFiTransfer = true },
-                                    onOpenCollections = { showCollectionSheet = true },
-                                    onOpenFattenGoals = { showFattenSheet = true },
-                                    onOpenHealthCheck = {
-                                        showHealthSheet = true
-                                        onRunHealthScan()
-                                    },
-                                    onOpenBooklistPoster = { showPosterSheet = true },
-                                    onImportLocalBook = onImportLocalBook
-                                )
+                                renderHeader()
                             }
                             item(key = "spine_3d_stage") {
                                 Bookshelf3DSpineStage(
@@ -506,28 +497,7 @@ fun BookshelfScreen(
                             verticalArrangement = Arrangement.spacedBy(18.dp)
                         ) {
                             item(key = "header") {
-                                BookshelfHeader(
-                                    state = state,
-                                    palette = palette,
-                                    radarRunning = radarState.isRunning,
-                                    activeDownloadsCount = downloadCenterState.activeTasks.size,
-                                    onSelectCategory = onSelectCategory,
-                                    onToggleCategoryPopout = onToggleCategoryPopout,
-                                    onCycleLayoutMode = onCycleLayoutMode,
-                                    onCycleSortMode = onCycleSortMode,
-                                    onStartRadar = onStartRadar,
-                                    onOpenGlobalSearch = onOpenGlobalSearch,
-                                    onOpenDownloadCenter = { showOfflineDownloads = true },
-                                    onOpenWiFiTransfer = { showWiFiTransfer = true },
-                                    onOpenCollections = { showCollectionSheet = true },
-                                    onOpenFattenGoals = { showFattenSheet = true },
-                                    onOpenHealthCheck = {
-                                        showHealthSheet = true
-                                        onRunHealthScan()
-                                    },
-                                    onOpenBooklistPoster = { showPosterSheet = true },
-                                    onImportLocalBook = onImportLocalBook
-                                )
+                                renderHeader()
                             }
                             items(rows.indices.toList(), key = { idx -> "plank-$idx" }) { rowIdx ->
                                 BookshelfWoodenPlankRow(
@@ -650,16 +620,30 @@ fun BookshelfScreen(
     }
 }
 
+/**
+ * 1:1 iOS `studyHeader` (`BookshelfView+HeaderAndHero.swift`):
+ * - Left: `书架` large title + 1 immediately adjacent Liquid Glass scope dropdown capsule
+ *   (`"${displayedCount} 册 ⌄"` or active category/collection) opening a 2-section DropdownMenu
+ *   (分组/合集筛选 + 媒介类型).
+ * - Right: 1 unified Liquid Glass pill capsule holding ONLY 3 icon buttons:
+ *   1) 手账, 2) + 导入 menu, 3) ··· 更多 menu consolidating all secondary shelf tools.
+ * - Optional collapsible inline search bar when toggled from `··· 更多 -> 搜索书架`.
+ */
 @Composable
 private fun BookshelfHeader(
     state: BookshelfUiState,
+    collectionState: BookCollectionUiState,
     palette: AppSkinPalette,
     radarRunning: Boolean,
     activeDownloadsCount: Int,
     onSelectCategory: (BookMediaCategory?) -> Unit,
-    onToggleCategoryPopout: () -> Unit,
-    onCycleLayoutMode: () -> Unit,
-    onCycleSortMode: () -> Unit,
+    onSelectCollection: (BookCollectionUi?) -> Unit,
+    onSelectLayoutMode: (BookshelfLayoutMode) -> Unit,
+    onSelectSortMode: (BookshelfSortMode) -> Unit,
+    onToggleSearchBar: () -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onDismissSearchBar: () -> Unit,
+    onOpenJournal: () -> Unit,
     onStartRadar: () -> Unit,
     onOpenGlobalSearch: () -> Unit,
     onOpenDownloadCenter: () -> Unit,
@@ -670,191 +654,486 @@ private fun BookshelfHeader(
     onOpenBooklistPoster: () -> Unit,
     onImportLocalBook: () -> Unit
 ) {
+    var showScopeMenu by remember { mutableStateOf(false) }
+    var showImportMenu by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
+    var expandLayoutSubmenu by remember { mutableStateOf(false) }
+    var expandSortSubmenu by remember { mutableStateOf(false) }
+
+    val activeCollectionName = remember(state.selectedCollectionId, collectionState.collections) {
+        collectionState.collections.firstOrNull { it.id == state.selectedCollectionId }?.name
+    }
+    val hasActiveFilter = state.selectedCategory != null || state.selectedCollectionId != null
+    val scopeLabel = state.scopeLabel(activeCollectionName)
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 8.dp, bottom = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "${state.displayedBooks.size} 本 · ${state.sortMode.displayName}",
-                    fontSize = 12.sp,
-                    color = palette.inkMuted,
-                    modifier = Modifier.clickable(onClick = onCycleSortMode)
-                )
+            // Left: "书架" + 1 adjacent Liquid Glass scope dropdown capsule
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Text(
                     text = "书架",
-                    fontSize = 30.sp,
+                    fontSize = 32.sp,
                     fontWeight = FontWeight.Bold,
                     color = palette.inkPrimary
                 )
-            }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                LiquidGlassIconOrb(
-                    onClick = onOpenGlobalSearch,
-                    palette = palette,
-                    contentDescription = "本地全库全文检索"
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = palette.inkPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                Box {
+                    Row(
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 44.dp)
+                            .liquidGlassSurface(
+                                palette = palette,
+                                shape = CapsuleShape,
+                                interactive = true,
+                                tintOverride = if (hasActiveFilter) palette.accent.copy(alpha = 0.12f) else null
+                            )
+                            .clickable { showScopeMenu = true }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = scopeLabel,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (hasActiveFilter) palette.accent else palette.inkSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "切换分组或媒介筛选",
+                            tint = if (hasActiveFilter) palette.accent else palette.inkSecondary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
 
-                LiquidGlassIconOrb(
-                    onClick = onStartRadar,
-                    palette = palette,
-                    contentDescription = if (radarRunning) "追更雷达扫描中" else "启动追更雷达"
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = null,
-                        tint = if (radarRunning) palette.accent else palette.inkPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                    DropdownMenu(
+                        expanded = showScopeMenu,
+                        onDismissRequest = { showScopeMenu = false },
+                        containerColor = palette.cardElevated
+                    ) {
+                        Text(
+                            text = "分组 / 合集筛选",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.inkMuted,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "全部书籍 (${state.inShelfBooks.size})",
+                                    color = if (state.selectedCollectionId == null) palette.accent else palette.inkPrimary
+                                )
+                            },
+                            trailingIcon = if (state.selectedCollectionId == null) {
+                                { Icon(Icons.Rounded.Check, contentDescription = null, tint = palette.accent, modifier = Modifier.size(16.dp)) }
+                            } else null,
+                            onClick = {
+                                onSelectCollection(null)
+                                showScopeMenu = false
+                            }
+                        )
+                        collectionState.collections.forEach { col ->
+                            val isSelected = state.selectedCollectionId == col.id
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "${col.name} (${col.bookIds.size})",
+                                        color = if (isSelected) palette.accent else palette.inkPrimary
+                                    )
+                                },
+                                trailingIcon = if (isSelected) {
+                                    { Icon(Icons.Rounded.Check, contentDescription = null, tint = palette.accent, modifier = Modifier.size(16.dp)) }
+                                } else null,
+                                onClick = {
+                                    onSelectCollection(col)
+                                    showScopeMenu = false
+                                }
+                            )
+                        }
 
-                LiquidGlassIconOrb(
-                    onClick = onCycleLayoutMode,
-                    palette = palette,
-                    contentDescription = "切换布局：${state.layoutMode.displayName}"
-                ) {
-                    Icon(
-                        imageVector = when (state.layoutMode) {
-                            BookshelfLayoutMode.GRID -> Icons.Rounded.Menu
-                            BookshelfLayoutMode.LIST -> Icons.AutoMirrored.Rounded.List
-                            BookshelfLayoutMode.WOODEN_PLANK -> Icons.Rounded.Star
-                            BookshelfLayoutMode.SPINE_3D -> Icons.Rounded.Star
-                            BookshelfLayoutMode.CURVED_SPINE_3D -> Icons.Rounded.Star
-                        },
-                        contentDescription = null,
-                        tint = palette.inkPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                        HorizontalDivider(color = palette.cardBorder, modifier = Modifier.padding(vertical = 4.dp))
 
-                LiquidGlassIconOrb(
-                    onClick = onImportLocalBook,
-                    palette = palette,
-                    contentDescription = "导入本地 TXT 或 EPUB 书籍"
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = null,
-                        tint = palette.accent,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-        }
-
-        // Media category popout capsule (`BookMediaCategory.popoutChoices`) + quick Phase 2 shelf actions
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .defaultMinSize(minHeight = 44.dp)
-                    .liquidGlassSurface(palette = palette, shape = CapsuleShape, interactive = true)
-                    .clickable(onClick = onToggleCategoryPopout)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = state.selectedCategoryLabel,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.accent
-                )
-                Icon(
-                    imageVector = if (state.isCategoryPopoutExpanded) {
-                        Icons.Rounded.KeyboardArrowUp
-                    } else {
-                        Icons.Rounded.KeyboardArrowDown
-                    },
-                    contentDescription = "展开分类筛选",
-                    tint = palette.accent,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-
-            AnimatedVisibility(
-                visible = state.isCategoryPopoutExpanded,
-                enter = expandHorizontally() + fadeIn(),
-                exit = shrinkHorizontally() + fadeOut()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .liquidGlassSurface(palette = palette, shape = CapsuleShape, interactive = true)
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    state.popoutChoices.forEach { choice ->
-                        val label = choice?.label ?: "全部"
-                        Box(
-                            modifier = Modifier
-                                .defaultMinSize(minWidth = 44.dp, minHeight = 36.dp)
-                                .clip(CapsuleShape)
-                                .clickable { onSelectCategory(choice) }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = palette.inkPrimary,
-                                maxLines = 1
+                        Text(
+                            text = "媒介类型",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.inkMuted,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "全部类型",
+                                    color = if (state.selectedCategory == null) palette.accent else palette.inkPrimary
+                                )
+                            },
+                            trailingIcon = if (state.selectedCategory == null) {
+                                { Icon(Icons.Rounded.Check, contentDescription = null, tint = palette.accent, modifier = Modifier.size(16.dp)) }
+                            } else null,
+                            onClick = {
+                                onSelectCategory(null)
+                                showScopeMenu = false
+                            }
+                        )
+                        BookMediaCategory.entries.forEach { category ->
+                            val count = state.mediaCount(category)
+                            val isSelected = state.selectedCategory == category
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "${category.label} ($count)",
+                                        color = if (isSelected) palette.accent else palette.inkPrimary
+                                    )
+                                },
+                                trailingIcon = if (isSelected) {
+                                    { Icon(Icons.Rounded.Check, contentDescription = null, tint = palette.accent, modifier = Modifier.size(16.dp)) }
+                                } else null,
+                                onClick = {
+                                    onSelectCategory(category)
+                                    showScopeMenu = false
+                                }
                             )
                         }
                     }
                 }
             }
 
-            if (!state.isCategoryPopoutExpanded) {
-                LiquidGlassCapsuleButton(onClick = onCycleSortMode, palette = palette) {
-                    Text(state.sortMode.displayName, fontSize = 12.sp)
-                }
-                LiquidGlassCapsuleButton(onClick = onOpenDownloadCenter, palette = palette) {
-                    Icon(Icons.Rounded.Build, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Text(
-                        text = if (activeDownloadsCount > 0) "缓存($activeDownloadsCount)" else "离线缓存",
-                        fontSize = 12.sp
+            // Right: 1 unified Liquid Glass pill capsule with ONLY 3 icon buttons (手账 / + 导入 / ··· 更多)
+            Row(
+                modifier = Modifier
+                    .liquidGlassSurface(palette = palette, shape = CapsuleShape, interactive = true)
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                // 1) Journal shortcut
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = "阅读手账"
+                        }
+                        .clickable(onClick = onOpenJournal),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.BarChart,
+                        contentDescription = null,
+                        tint = palette.inkPrimary,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
-                LiquidGlassCapsuleButton(onClick = onOpenWiFiTransfer, palette = palette) {
-                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Text("Wi-Fi 传书", fontSize = 12.sp)
+
+                // 2) + Import menu
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = "导入书籍或局域网传书"
+                            }
+                            .clickable { showImportMenu = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = palette.inkPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showImportMenu,
+                        onDismissRequest = { showImportMenu = false },
+                        containerColor = palette.cardElevated
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("从文件导入书籍 / 主题 / 书源", color = palette.inkPrimary) },
+                            onClick = {
+                                showImportMenu = false
+                                onImportLocalBook()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("局域网 Wi-Fi 传书", color = palette.inkPrimary) },
+                            onClick = {
+                                showImportMenu = false
+                                onOpenWiFiTransfer()
+                            }
+                        )
+                    }
                 }
-                LiquidGlassCapsuleButton(onClick = onOpenCollections, palette = palette) {
-                    Text("书单合集", fontSize = 12.sp)
+
+                // 3) ··· More menu consolidating all secondary shelf tools
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = "更多书架功能"
+                            }
+                            .clickable {
+                                expandLayoutSubmenu = false
+                                expandSortSubmenu = false
+                                showMoreMenu = true
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreHoriz,
+                            contentDescription = null,
+                            tint = if (radarRunning) palette.accent else palette.inkPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showMoreMenu,
+                        onDismissRequest = { showMoreMenu = false },
+                        containerColor = palette.cardElevated
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (state.isSearchBarVisible) "收起书架搜索" else "搜索书架",
+                                    color = palette.inkPrimary
+                                )
+                            },
+                            onClick = {
+                                showMoreMenu = false
+                                onToggleSearchBar()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("全书库全文检索", color = palette.inkPrimary) },
+                            onClick = {
+                                showMoreMenu = false
+                                onOpenGlobalSearch()
+                            }
+                        )
+
+                        HorizontalDivider(color = palette.cardBorder)
+
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "书架视图（${state.layoutMode.displayName}）",
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.inkPrimary
+                                )
+                            },
+                            trailingIcon = {
+                                Icon(
+                                    Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    tint = palette.inkMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            onClick = { expandLayoutSubmenu = !expandLayoutSubmenu }
+                        )
+                        if (expandLayoutSubmenu) {
+                            BookshelfLayoutMode.entries.forEach { mode ->
+                                val selected = state.layoutMode == mode
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "  · ${mode.displayName}",
+                                            color = if (selected) palette.accent else palette.inkSecondary
+                                        )
+                                    },
+                                    trailingIcon = if (selected) {
+                                        { Icon(Icons.Rounded.Check, contentDescription = null, tint = palette.accent, modifier = Modifier.size(16.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        onSelectLayoutMode(mode)
+                                        showMoreMenu = false
+                                    }
+                                )
+                            }
+                        }
+
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "排序方式（${state.sortMode.displayName}）",
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.inkPrimary
+                                )
+                            },
+                            trailingIcon = {
+                                Icon(
+                                    Icons.Rounded.KeyboardArrowDown,
+                                    contentDescription = null,
+                                    tint = palette.inkMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            onClick = { expandSortSubmenu = !expandSortSubmenu }
+                        )
+                        if (expandSortSubmenu) {
+                            BookshelfSortMode.entries.forEach { order ->
+                                val selected = state.sortMode == order
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "  · ${order.displayName}",
+                                            color = if (selected) palette.accent else palette.inkSecondary
+                                        )
+                                    },
+                                    trailingIcon = if (selected) {
+                                        { Icon(Icons.Rounded.Check, contentDescription = null, tint = palette.accent, modifier = Modifier.size(16.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        onSelectSortMode(order)
+                                        showMoreMenu = false
+                                    }
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = palette.cardBorder)
+
+                        DropdownMenuItem(
+                            text = { Text("作品合集", color = palette.inkPrimary) },
+                            onClick = {
+                                showMoreMenu = false
+                                onOpenCollections()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("书架一键体检", color = palette.inkPrimary) },
+                            onClick = {
+                                showMoreMenu = false
+                                onOpenHealthCheck()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("养肥开宰提醒", color = palette.inkPrimary) },
+                            onClick = {
+                                showMoreMenu = false
+                                onOpenFattenGoals()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("书单海报", color = palette.inkPrimary) },
+                            onClick = {
+                                showMoreMenu = false
+                                onOpenBooklistPoster()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (activeDownloadsCount > 0) "离线下载中心（$activeDownloadsCount）" else "离线下载中心",
+                                    color = palette.inkPrimary
+                                )
+                            },
+                            onClick = {
+                                showMoreMenu = false
+                                onOpenDownloadCenter()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (radarRunning) "追更雷达（扫描中）" else "追更雷达",
+                                    color = if (radarRunning) palette.accent else palette.inkPrimary
+                                )
+                            },
+                            onClick = {
+                                showMoreMenu = false
+                                onStartRadar()
+                            }
+                        )
+                    }
                 }
-                LiquidGlassCapsuleButton(onClick = onOpenFattenGoals, palette = palette) {
-                    Text("养肥提醒", fontSize = 12.sp)
+            }
+        }
+
+        // Collapsible inline shelf search bar (toggled via `··· 更多 -> 搜索书架`)
+        AnimatedVisibility(
+            visible = state.isSearchBarVisible,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 46.dp)
+                    .liquidGlassSurface(palette = palette, shape = CapsuleShape, interactive = true)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = palette.inkSecondary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (state.searchQuery.isEmpty()) {
+                        Text("筛选当前书架书名或作者...", fontSize = 13.sp, color = palette.inkMuted)
+                    }
+                    BasicTextField(
+                        value = state.searchQuery,
+                        onValueChange = onSearchQueryChange,
+                        singleLine = true,
+                        textStyle = TextStyle(color = palette.inkPrimary, fontSize = 14.sp),
+                        cursorBrush = SolidColor(palette.accent),
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
-                LiquidGlassCapsuleButton(onClick = onOpenHealthCheck, palette = palette) {
-                    Text("书架体检", fontSize = 12.sp)
+                if (state.searchQuery.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable { onSearchQueryChange("") },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Clear,
+                            contentDescription = "清空搜索词",
+                            tint = palette.inkMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
-                LiquidGlassCapsuleButton(onClick = onOpenBooklistPoster, palette = palette) {
-                    Text("书单海报", fontSize = 12.sp)
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onDismissSearchBar),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "关闭书架搜索",
+                        tint = palette.inkSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
                 }
             }
         }

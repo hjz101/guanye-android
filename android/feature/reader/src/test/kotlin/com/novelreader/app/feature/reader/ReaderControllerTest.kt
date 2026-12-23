@@ -430,4 +430,79 @@ class ReaderControllerTest {
         assertEquals("arcane", vocab!!.word)
         assertEquals(1, savedVocab.size)
     }
+
+    @Test
+    fun `jumpToPage moves within chapter and updates charOffset`() {
+        val reportedPositions = mutableListOf<Pair<Int, Int>>()
+        val controller = ReaderController(
+            bookId = "page-slider-1",
+            bookTitle = "诡秘之主",
+            chapters = sampleChapters(),
+            onPositionChanged = { ch, off -> reportedPositions.add(ch to off) }
+        )
+
+        val totalPages = controller.state.value.totalPagesInChapter
+        assertTrue(totalPages >= 3)
+
+        controller.jumpToPage(2)
+        assertEquals(2, controller.state.value.currentPageIndex)
+        assertEquals(controller.state.value.pages[2].startOffset, controller.state.value.currentCharOffset)
+        assertEquals(0 to controller.state.value.pages[2].startOffset, reportedPositions.last())
+
+        // Out-of-bounds index is ignored safely
+        controller.jumpToPage(999)
+        assertEquals(2, controller.state.value.currentPageIndex)
+        controller.close()
+    }
+
+    @Test
+    fun `openSheet auto-hides HUD and dismisses paragraph dock, and paragraph highlight toggles cleanly`() {
+        val savedNotes = mutableListOf<String>()
+        val controller = ReaderController(
+            bookId = "ux-parity-1",
+            bookTitle = "诡秘之主",
+            chapters = sampleChapters(),
+            onSaveNote = { savedNotes.add(it.highlightColorHex) }
+        )
+
+        // Open HUD first, then open TOC sheet -> HUD must auto-hide while sheet stays active
+        controller.setHudVisible(true)
+        assertTrue(controller.state.value.isHudVisible)
+        controller.openSheet(ReaderSheetMode.TOC)
+        assertFalse(controller.state.value.isHudVisible)
+        assertEquals(ReaderSheetMode.TOC, controller.state.value.activeSheet)
+
+        // Closing sheet leaves HUD hidden
+        controller.closeSheet()
+        assertEquals(ReaderSheetMode.NONE, controller.state.value.activeSheet)
+        assertFalse(controller.state.value.isHudVisible)
+
+        // Long-press paragraph selection extracts prose excerpt & opens paragraph dock
+        val excerpt = controller.extractFocusedParagraphExcerpt()
+        assertTrue(excerpt.isNotBlank())
+        controller.selectParagraph(excerpt)
+        assertEquals(excerpt, controller.state.value.selectedParagraphExcerpt)
+        assertFalse(controller.state.value.isHudVisible)
+
+        // Apply highlight color, then toggle same color off
+        controller.toggleParagraphHighlight(HighlightInkColor.CINNABAR)
+        assertEquals(HighlightInkColor.CINNABAR.hex, controller.state.value.selectedParagraphHighlightHex)
+        assertEquals(listOf(HighlightInkColor.CINNABAR.hex), savedNotes)
+
+        controller.toggleParagraphHighlight(HighlightInkColor.CINNABAR)
+        assertEquals(null, controller.state.value.selectedParagraphHighlightHex)
+
+        // Opening a sheet from paragraph dock auto-dismisses paragraph dock and keeps HUD hidden
+        controller.openSheet(ReaderSheetMode.NOTES)
+        assertEquals(null, controller.state.value.selectedParagraphExcerpt)
+        assertEquals(ReaderSheetMode.NOTES, controller.state.value.activeSheet)
+        assertFalse(controller.state.value.isHudVisible)
+
+        // Dismiss paragraph dock directly
+        controller.closeSheet()
+        controller.selectParagraph(excerpt)
+        controller.dismissParagraphDock()
+        assertEquals(null, controller.state.value.selectedParagraphExcerpt)
+        controller.close()
+    }
 }

@@ -1,5 +1,6 @@
 package com.novelreader.app.feature.journal
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -95,6 +96,10 @@ fun JournalScreen(
     var routeName by rememberSaveable { mutableStateOf(JournalRoute.ROOT.name) }
     val activeRoute = remember(routeName) {
         JournalRoute.entries.firstOrNull { it.name == routeName } ?: JournalRoute.ROOT
+    }
+
+    BackHandler(enabled = activeRoute != JournalRoute.ROOT) {
+        routeName = JournalRoute.ROOT.name
     }
 
     when (activeRoute) {

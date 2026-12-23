@@ -9,6 +9,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,17 +26,24 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.glance.appwidget.updateAll
@@ -149,6 +158,7 @@ import okhttp3.Request
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.UUID
@@ -530,9 +540,37 @@ private fun GuanyeRootScreen(
     }
 
     var selectedTab by remember { mutableStateOf(RootTab.BOOKSHELF) }
-    var activeDockTab by remember { mutableStateOf(RootTab.BOOKSHELF) }
+    var lastPrimaryTab by remember { mutableStateOf(RootTab.BOOKSHELF) }
+    var visitedTabs by remember { mutableStateOf(setOf(RootTab.BOOKSHELF)) }
+    var searchFocusToken by remember { mutableIntStateOf(0) }
     var searchInitialQuery by remember { mutableStateOf("") }
     var searchInitialMode by remember { mutableStateOf(SearchOverlayMode.ONLINE_AGGREGATE) }
+
+    val activeDockTab = if (selectedTab == RootTab.SEARCH) lastPrimaryTab else selectedTab
+    val dockVisibility = remember { DockVisibilityStore() }
+
+    fun selectTab(tab: RootTab) {
+        if (tab != RootTab.SEARCH) {
+            lastPrimaryTab = tab
+        } else {
+            searchFocusToken += 1
+        }
+        visitedTabs = visitedTabs + tab
+        selectedTab = tab
+        dockVisibility.resetScroll()
+    }
+
+    val journalMiniStats = remember(readingSessions) {
+        val today = LocalDate.now()
+        val todayKey = JournalStatsCalculator.todayKey()
+        val heatmap = MonthlyReportCalculator.computeHeatmap(readingSessions)
+        val todayMinutes = heatmap[todayKey] ?: 0
+        val streak = MonthlyReportCalculator.computeCurrentStreakDays(heatmap.keys, todayKey)
+        val last7 = (6 downTo 0).map { daysAgo ->
+            heatmap[today.minusDays(daysAgo.toLong()).toString()] ?: 0
+        }
+        Triple(todayMinutes, streak, last7)
+    }
     var exploreBooks by remember { mutableStateOf<List<SearchBookResult>>(emptyList()) }
     var isLoadingExplore by remember { mutableStateOf(false) }
     var exploreError by remember { mutableStateOf<String?>(null) }
@@ -545,7 +583,6 @@ private fun GuanyeRootScreen(
     val aggregatedSearchState by aggregatedSearchHolder.uiState.collectAsState()
     val localSearchHolder = remember { LocalLibrarySearchStateHolder() }
     val localSearchState by localSearchHolder.uiState.collectAsState()
-    val dockVisibility = remember { DockVisibilityStore() }
 
     SideEffect {
         val window = activity.window
@@ -795,8 +832,7 @@ private fun GuanyeRootScreen(
             scope.launch {
                 runCatching { app.localBookImporter.importBookFromUri(context, uri) }
                     .onSuccess { imported ->
-                        selectedTab = RootTab.BOOKSHELF
-                        activeDockTab = RootTab.BOOKSHELF
+                        selectTab(RootTab.BOOKSHELF)
                         openBookByMediaType(imported)
                     }
             }
@@ -945,13 +981,11 @@ private fun GuanyeRootScreen(
             }
             GuanyeDeepLink.Appearance -> {
                 closeMediaSession()
-                selectedTab = RootTab.SETTINGS
-                activeDockTab = RootTab.SETTINGS
+                selectTab(RootTab.SETTINGS)
             }
             GuanyeDeepLink.Notes -> {
                 closeMediaSession()
-                selectedTab = RootTab.JOURNAL
-                activeDockTab = RootTab.JOURNAL
+                selectTab(RootTab.JOURNAL)
             }
             is GuanyeDeepLink.OpenBook -> {
                 val target = link.bookId?.let { id -> books.firstOrNull { it.id == id } }
@@ -962,7 +996,7 @@ private fun GuanyeRootScreen(
                 closeMediaSession()
                 searchInitialQuery = link.query.orEmpty()
                 searchInitialMode = SearchOverlayMode.ONLINE_AGGREGATE
-                selectedTab = RootTab.SEARCH
+                selectTab(RootTab.SEARCH)
             }
             is GuanyeDeepLink.Audio -> {
                 link.sleepMinutes?.let { app.ttsPlaybackController.setSleepTimerMinutes(it) }
@@ -970,8 +1004,7 @@ private fun GuanyeRootScreen(
                 if (target != null) openAudiobookForBook(target)
             }
             is GuanyeDeepLink.Unknown -> {
-                selectedTab = RootTab.BOOKSHELF
-                activeDockTab = RootTab.BOOKSHELF
+                selectTab(RootTab.BOOKSHELF)
             }
         }
         onConsumeDeepLink()
@@ -1006,24 +1039,35 @@ private fun GuanyeRootScreen(
             LocalDockOwnerTab provides selectedTab
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
+                BackHandler(
+                    enabled = mediaSession == null &&
+                        bookDetailSession == null &&
+                        (selectedTab == RootTab.SEARCH || selectedTab != RootTab.BOOKSHELF)
+                ) {
+                    if (selectedTab == RootTab.SEARCH) {
+                        selectTab(lastPrimaryTab)
+                    } else {
+                        selectTab(RootTab.BOOKSHELF)
+                    }
+                }
+
                 AdaptiveGlassNavigationScaffold(
                     selectedTab = selectedTab,
                     activeDockTab = activeDockTab,
-                    onSelectTab = { tab ->
-                        selectedTab = tab
-                        if (tab != RootTab.SEARCH) activeDockTab = tab
-                        dockVisibility.resetScroll()
-                    },
+                    onSelectTab = ::selectTab,
                     onSelectSearch = {
                         searchInitialMode = SearchOverlayMode.ONLINE_AGGREGATE
-                        selectedTab = RootTab.SEARCH
-                        dockVisibility.resetScroll()
+                        selectTab(RootTab.SEARCH)
                     },
                     dockVisibility = dockVisibility,
                     palette = palette
                 ) {
-                    when (selectedTab) {
-                        RootTab.BOOKSHELF -> {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        TabRootPage(
+                            tab = RootTab.BOOKSHELF,
+                            active = selectedTab == RootTab.BOOKSHELF,
+                            visitedTabs = visitedTabs
+                        ) {
                             BookshelfScreen(
                                 books = books,
                                 onOpenBook = { openBookByMediaType(it) },
@@ -1057,9 +1101,9 @@ private fun GuanyeRootScreen(
                                 },
                                 onOpenGlobalSearch = {
                                     searchInitialMode = SearchOverlayMode.LOCAL_LIBRARY
-                                    selectedTab = RootTab.SEARCH
-                                    dockVisibility.resetScroll()
+                                    selectTab(RootTab.SEARCH)
                                 },
+                                onOpenJournal = { selectTab(RootTab.JOURNAL) },
                                 onOpenAudioPlayer = { book ->
                                     openAudiobookForBook(book)
                                 },
@@ -1182,7 +1226,11 @@ private fun GuanyeRootScreen(
                             )
                         }
 
-                        RootTab.DISCOVER -> {
+                        TabRootPage(
+                            tab = RootTab.DISCOVER,
+                            active = selectedTab == RootTab.DISCOVER,
+                            visitedTabs = visitedTabs
+                        ) {
                             DiscoverScreen(
                                 sources = discoverSources,
                                 exploreBooks = exploreBooks,
@@ -1190,7 +1238,7 @@ private fun GuanyeRootScreen(
                                 exploreError = exploreError,
                                 onOpenSearchOverlay = {
                                     searchInitialMode = SearchOverlayMode.ONLINE_AGGREGATE
-                                    selectedTab = RootTab.SEARCH
+                                    selectTab(RootTab.SEARCH)
                                 },
                                 onSelectExploreCategory = { source, category ->
                                     scope.launch {
@@ -1213,14 +1261,17 @@ private fun GuanyeRootScreen(
                                     loadBookDetailToc(result, alternates)
                                 },
                                 onManageSources = {
-                                    selectedTab = RootTab.SETTINGS
-                                    activeDockTab = RootTab.SETTINGS
+                                    selectTab(RootTab.SETTINGS)
                                 },
                                 dockVisibility = dockVisibility
                             )
                         }
 
-                        RootTab.JOURNAL -> {
+                        TabRootPage(
+                            tab = RootTab.JOURNAL,
+                            active = selectedTab == RootTab.JOURNAL,
+                            visitedTabs = visitedTabs
+                        ) {
                             JournalScreen(
                                 sessions = readingSessions,
                                 notes = allNotes,
@@ -1324,7 +1375,11 @@ private fun GuanyeRootScreen(
                             )
                         }
 
-                        RootTab.SETTINGS -> {
+                        TabRootPage(
+                            tab = RootTab.SETTINGS,
+                            active = selectedTab == RootTab.SETTINGS,
+                            visitedTabs = visitedTabs
+                        ) {
                             SettingsScreen(
                                 themeState = themeState,
                                 onSelectThemePack = { app.themeStudioStateHolder.selectPack(it) },
@@ -1602,100 +1657,113 @@ private fun GuanyeRootScreen(
                                     )
                                     exportTextFileLauncher.launch("guanye-diagnostics-redacted.txt")
                                 },
+                                todayReadingMinutes = journalMiniStats.first,
+                                streakDays = journalMiniStats.second,
+                                last7DayMinutes = journalMiniStats.third,
+                                onOpenJournal = { selectTab(RootTab.JOURNAL) },
                                 dockVisibility = dockVisibility
                             )
                         }
 
-                        RootTab.SEARCH -> {
-                            SearchOverlayScreen(
-                                initialQuery = searchInitialQuery,
-                                initialMode = searchInitialMode,
-                                aggregatedState = aggregatedSearchState,
-                                localSearchState = localSearchState,
-                                onQueryChange = aggregatedSearchHolder::updateQuery,
-                                onSubmitSearch = { query ->
-                                    searchInitialQuery = query
-                                    val started = aggregatedSearchHolder.beginSearch(query, discoverSources)
-                                    if (started != null) {
-                                        scope.launch {
-                                            val enabledLegado = discoverSources.filter { it.enabled }.mapNotNull { ds ->
-                                                decodedSourcesByUrl[ds.id]?.let { ds to it }
-                                            }
-                                            enabledLegado.map { (ds, legadoSource) ->
-                                                async(Dispatchers.IO) {
-                                                    runCatching {
-                                                        val hits = app.createLegadoProvider(legadoSource).search(started)
-                                                        app.sourceCircuitBreaker.recordSuccess(ds.id)
-                                                        hits
-                                                    }.onSuccess { hits ->
-                                                        aggregatedSearchHolder.reportSourceResult(ds.id, hits)
-                                                    }.onFailure { err ->
-                                                        app.sourceCircuitBreaker.recordFailure(ds.id, err.message)
-                                                        aggregatedSearchHolder.reportSourceResult(
-                                                            sourceId = ds.id,
-                                                            hits = emptyList(),
-                                                            errorMessage = err.message ?: "搜索失败"
-                                                        )
+                        if (selectedTab == RootTab.SEARCH) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .zIndex(2f)
+                            ) {
+                                CompositionLocalProvider(LocalDockOwnerTab provides RootTab.SEARCH) {
+                                    SearchOverlayScreen(
+                                        initialQuery = searchInitialQuery,
+                                        initialMode = searchInitialMode,
+                                        focusToken = searchFocusToken,
+                                        aggregatedState = aggregatedSearchState,
+                                        localSearchState = localSearchState,
+                                        onQueryChange = aggregatedSearchHolder::updateQuery,
+                                        onSubmitSearch = { query ->
+                                            searchInitialQuery = query
+                                            val started = aggregatedSearchHolder.beginSearch(query, discoverSources)
+                                            if (started != null) {
+                                                scope.launch {
+                                                    val enabledLegado = discoverSources.filter { it.enabled }.mapNotNull { ds ->
+                                                        decodedSourcesByUrl[ds.id]?.let { ds to it }
                                                     }
-                                                }
-                                            }.awaitAll()
-                                            aggregatedSearchHolder.finishSearch()
-                                        }
-                                    }
-                                },
-                                onSubmitLocalSearch = { query ->
-                                    val trimmed = localSearchHolder.startSearch(query) ?: return@SearchOverlayScreen
-                                    scope.launch {
-                                        runCatching {
-                                            val sources = withContext(Dispatchers.IO) {
-                                                books.map { b ->
-                                                    LocalLibraryBookSearchSource(
-                                                        book = b,
-                                                        chapters = app.database.chapterDao().getChaptersForBook(b.id),
-                                                        bookmarks = app.database.bookmarkDao().getForBook(b.id),
-                                                        notes = app.database.bookmarkDao().getNotesForBook(b.id),
-                                                        localTxtFile = app.localBookImporter.localTxtFile(b)
-                                                    )
+                                                    enabledLegado.map { (ds, legadoSource) ->
+                                                        async(Dispatchers.IO) {
+                                                            runCatching {
+                                                                val hits = app.createLegadoProvider(legadoSource).search(started)
+                                                                app.sourceCircuitBreaker.recordSuccess(ds.id)
+                                                                hits
+                                                            }.onSuccess { hits ->
+                                                                aggregatedSearchHolder.reportSourceResult(ds.id, hits)
+                                                            }.onFailure { err ->
+                                                                app.sourceCircuitBreaker.recordFailure(ds.id, err.message)
+                                                                aggregatedSearchHolder.reportSourceResult(
+                                                                    sourceId = ds.id,
+                                                                    hits = emptyList(),
+                                                                    errorMessage = err.message ?: "搜索失败"
+                                                                )
+                                                            }
+                                                        }
+                                                    }.awaitAll()
+                                                    aggregatedSearchHolder.finishSearch()
                                                 }
                                             }
-                                            LocalLibrarySearchService().search(query = trimmed, books = sources)
-                                        }.onSuccess { hits ->
-                                            localSearchHolder.setResults(
-                                                hits.map { h ->
-                                                    LocalLibraryHitUi(
-                                                        id = h.id,
-                                                        bookId = h.bookId,
-                                                        bookTitle = h.bookTitle,
-                                                        matchKindLabel = h.matchKind.displayName,
-                                                        chapterIndex = h.chapterIndex,
-                                                        chapterTitle = h.chapterTitle,
-                                                        charOffset = h.charOffset,
-                                                        snippet = h.snippet
+                                        },
+                                        onSubmitLocalSearch = { query ->
+                                            val trimmed = localSearchHolder.startSearch(query) ?: return@SearchOverlayScreen
+                                            scope.launch {
+                                                runCatching {
+                                                    val sources = withContext(Dispatchers.IO) {
+                                                        books.map { b ->
+                                                            LocalLibraryBookSearchSource(
+                                                                book = b,
+                                                                chapters = app.database.chapterDao().getChaptersForBook(b.id),
+                                                                bookmarks = app.database.bookmarkDao().getForBook(b.id),
+                                                                notes = app.database.bookmarkDao().getNotesForBook(b.id),
+                                                                localTxtFile = app.localBookImporter.localTxtFile(b)
+                                                            )
+                                                        }
+                                                    }
+                                                    LocalLibrarySearchService().search(query = trimmed, books = sources)
+                                                }.onSuccess { hits ->
+                                                    localSearchHolder.setResults(
+                                                        hits.map { h ->
+                                                            LocalLibraryHitUi(
+                                                                id = h.id,
+                                                                bookId = h.bookId,
+                                                                bookTitle = h.bookTitle,
+                                                                matchKindLabel = h.matchKind.displayName,
+                                                                chapterIndex = h.chapterIndex,
+                                                                chapterTitle = h.chapterTitle,
+                                                                charOffset = h.charOffset,
+                                                                snippet = h.snippet
+                                                            )
+                                                        }
                                                     )
+                                                }.onFailure { err ->
+                                                    localSearchHolder.setResults(emptyList(), err.message ?: "本地检索失败")
                                                 }
-                                            )
-                                        }.onFailure { err ->
-                                            localSearchHolder.setResults(emptyList(), err.message ?: "本地检索失败")
-                                        }
-                                    }
-                                },
-                                onOpenBookDetail = { result, alternates ->
-                                    loadBookDetailToc(result, alternates)
-                                },
-                                onOpenLocalHit = { bookId, chapterIndex, charOffset ->
-                                    val target = books.firstOrNull { it.id == bookId }
-                                    if (target != null) {
-                                        selectedTab = activeDockTab
-                                        openBookByMediaType(
-                                            book = target,
-                                            overrideChapterIndex = chapterIndex,
-                                            overrideCharOffset = charOffset
-                                        )
-                                    }
-                                },
-                                onClearHistory = aggregatedSearchHolder::clearHistory,
-                                onClose = { selectedTab = activeDockTab }
-                            )
+                                            }
+                                        },
+                                        onOpenBookDetail = { result, alternates ->
+                                            loadBookDetailToc(result, alternates)
+                                        },
+                                        onOpenLocalHit = { bookId, chapterIndex, charOffset ->
+                                            val target = books.firstOrNull { it.id == bookId }
+                                            if (target != null) {
+                                                selectTab(lastPrimaryTab)
+                                                openBookByMediaType(
+                                                    book = target,
+                                                    overrideChapterIndex = chapterIndex,
+                                                    overrideCharOffset = charOffset
+                                                )
+                                            }
+                                        },
+                                        onClearHistory = aggregatedSearchHolder::clearHistory,
+                                        onClose = { selectTab(lastPrimaryTab) }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -2151,6 +2219,63 @@ private fun PrivacyLockOverlay(
             ) {
                 Text(text = "解锁观页")
             }
+        }
+    }
+}
+
+/**
+ * Mirrors iOS `MainTabView.tabRootPage`: keeps visited primary tabs mounted with smooth
+ * opacity/scale transition, per-tab [LocalDockOwnerTab], and pointer/accessibility isolation
+ * when inactive so scroll positions and nested routes are never lost across tab switches.
+ */
+@Composable
+private fun TabRootPage(
+    tab: RootTab,
+    active: Boolean,
+    visitedTabs: Set<RootTab>,
+    content: @Composable () -> Unit
+) {
+    if (!active && tab !in visitedTabs) return
+
+    val pageAlpha by animateFloatAsState(
+        targetValue = if (active) 1f else 0f,
+        animationSpec = tween(durationMillis = 160),
+        label = "TabRootAlpha_${tab.rawValue}"
+    )
+    val pageScale by animateFloatAsState(
+        targetValue = if (active) 1f else 0.988f,
+        animationSpec = tween(durationMillis = 160),
+        label = "TabRootScale_${tab.rawValue}"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(if (active) 1f else 0f)
+            .graphicsLayer {
+                alpha = pageAlpha
+                scaleX = pageScale
+                scaleY = pageScale
+            }
+            .then(
+                if (!active) {
+                    Modifier
+                        .semantics { hideFromAccessibility() }
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    event.changes.forEach { it.consume() }
+                                }
+                            }
+                        }
+                } else {
+                    Modifier
+                }
+            )
+    ) {
+        CompositionLocalProvider(LocalDockOwnerTab provides tab) {
+            content()
         }
     }
 }

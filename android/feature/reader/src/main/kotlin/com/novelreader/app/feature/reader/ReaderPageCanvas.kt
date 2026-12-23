@@ -262,6 +262,7 @@ fun SimulationCurlPageContainer(
     onPreviousPage: (NormalizedPoint?) -> Unit,
     onTap: (x: Float, y: Float, w: Float, h: Float) -> Unit,
     modifier: Modifier = Modifier,
+    onLongPress: () -> Unit = {},
     palette: AppSkinPalette = LocalAppSkinPalette.current
 ) {
     val scope = rememberCoroutineScope()
@@ -274,9 +275,12 @@ fun SimulationCurlPageContainer(
         modifier = modifier
             .fillMaxSize()
             .pointerInput(state.tapZoneConfig, state.typography.verticalWritingEnabled) {
-                detectTapGestures { offset ->
-                    onTap(offset.x, offset.y, size.width.toFloat(), size.height.toFloat())
-                }
+                detectTapGestures(
+                    onTap = { offset ->
+                        onTap(offset.x, offset.y, size.width.toFloat(), size.height.toFloat())
+                    },
+                    onLongPress = { onLongPress() }
+                )
             }
             .pointerInput(state.currentChapterIndex, state.currentPageIndex) {
                 containerWidthPx = size.width.toFloat().coerceAtLeast(1f)
@@ -404,6 +408,7 @@ fun SlidePageContainer(
     onPreviousPage: (NormalizedPoint?) -> Unit,
     onTap: (x: Float, y: Float, w: Float, h: Float) -> Unit,
     modifier: Modifier = Modifier,
+    onLongPress: () -> Unit = {},
     palette: AppSkinPalette = LocalAppSkinPalette.current
 ) {
     val scope = rememberCoroutineScope()
@@ -414,9 +419,12 @@ fun SlidePageContainer(
         modifier = modifier
             .fillMaxSize()
             .pointerInput(state.tapZoneConfig, state.typography.verticalWritingEnabled) {
-                detectTapGestures { offset ->
-                    onTap(offset.x, offset.y, size.width.toFloat(), size.height.toFloat())
-                }
+                detectTapGestures(
+                    onTap = { offset ->
+                        onTap(offset.x, offset.y, size.width.toFloat(), size.height.toFloat())
+                    },
+                    onLongPress = { onLongPress() }
+                )
             }
             .pointerInput(state.currentChapterIndex, state.currentPageIndex) {
                 widthPx = size.width.toFloat().coerceAtLeast(1f)
@@ -495,6 +503,7 @@ fun InkSpreadPageContainer(
     state: ReaderUiState,
     onTap: (x: Float, y: Float, w: Float, h: Float) -> Unit,
     modifier: Modifier = Modifier,
+    onLongPress: () -> Unit = {},
     palette: AppSkinPalette = LocalAppSkinPalette.current
 ) {
     val animProgress = remember { Animatable(1f) }
@@ -519,9 +528,12 @@ fun InkSpreadPageContainer(
         modifier = modifier
             .fillMaxSize()
             .pointerInput(state.tapZoneConfig, state.typography.verticalWritingEnabled) {
-                detectTapGestures { offset ->
-                    onTap(offset.x, offset.y, size.width.toFloat(), size.height.toFloat())
-                }
+                detectTapGestures(
+                    onTap = { offset ->
+                        onTap(offset.x, offset.y, size.width.toFloat(), size.height.toFloat())
+                    },
+                    onLongPress = { onLongPress() }
+                )
             }
     ) {
         if (animProgress.value < 0.999f && state.previousPageText.isNotEmpty()) {
@@ -577,6 +589,7 @@ fun ScrollStreamContainer(
     onChapterReachedBottom: (Int) -> Unit,
     onToggleHud: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongPress: () -> Unit = {},
     palette: AppSkinPalette = LocalAppSkinPalette.current
 ) {
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = state.currentChapterIndex)
@@ -622,7 +635,10 @@ fun ScrollStreamContainer(
             .statusBarsPadding()
             .navigationBarsPadding()
             .pointerInput(Unit) {
-                detectTapGestures { onToggleHud() }
+                detectTapGestures(
+                    onTap = { onToggleHud() },
+                    onLongPress = { onLongPress() }
+                )
             },
         contentPadding = PaddingValues(
             start = state.typography.leftMargin.dp,

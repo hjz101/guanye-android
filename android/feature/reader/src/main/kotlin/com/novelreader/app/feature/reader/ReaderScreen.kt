@@ -1,5 +1,9 @@
 package com.novelreader.app.feature.reader
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -28,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -66,6 +71,16 @@ fun ReaderScreen(
     HideMainDockEffect(active = true)
 
     val state by controller.state.collectAsState()
+    val context = LocalContext.current
+
+    BackHandler(enabled = true) {
+        when {
+            state.selectedParagraphExcerpt != null -> controller.dismissParagraphDock()
+            state.activeSheet != ReaderSheetMode.NONE -> controller.closeSheet()
+            state.isHudVisible -> controller.setHudVisible(false)
+            else -> onBack()
+        }
+    }
 
     LaunchedEffect(state.statusBannerMessage) {
         if (state.statusBannerMessage != null) {
@@ -137,6 +152,9 @@ fun ReaderScreen(
             }
 
             ChapterLoadStatus.Idle -> {
+                val onParagraphLongPress: () -> Unit = {
+                    controller.selectParagraph(controller.extractFocusedParagraphExcerpt())
+                }
                 when (state.pageTurnMode) {
                     PageTurnMode.SIMULATION, PageTurnMode.CUSTOM_CURL, PageTurnMode.COVER -> {
                         SimulationCurlPageContainer(
@@ -144,6 +162,7 @@ fun ReaderScreen(
                             onNextPage = { controller.nextPage(it) },
                             onPreviousPage = { controller.previousPage(it) },
                             onTap = { x, y, w, h -> controller.handleTap(x, y, w, h) },
+                            onLongPress = onParagraphLongPress,
                             palette = palette
                         )
                     }
@@ -154,6 +173,7 @@ fun ReaderScreen(
                             onNextPage = { controller.nextPage(it) },
                             onPreviousPage = { controller.previousPage(it) },
                             onTap = { x, y, w, h -> controller.handleTap(x, y, w, h) },
+                            onLongPress = onParagraphLongPress,
                             palette = palette
                         )
                     }
@@ -163,6 +183,7 @@ fun ReaderScreen(
                             onChapterVisible = { controller.onScrollChapterVisible(it) },
                             onChapterReachedBottom = { controller.onScrollChapterReachedBottom(it) },
                             onToggleHud = { controller.toggleHud() },
+                            onLongPress = onParagraphLongPress,
                             palette = palette
                         )
                     }
@@ -170,6 +191,7 @@ fun ReaderScreen(
                         InkSpreadPageContainer(
                             state = state,
                             onTap = { x, y, w, h -> controller.handleTap(x, y, w, h) },
+                            onLongPress = onParagraphLongPress,
                             palette = palette
                         )
                     }
@@ -178,9 +200,12 @@ fun ReaderScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .pointerInput(state.tapZoneConfig, state.typography.verticalWritingEnabled) {
-                                    detectTapGestures { offset ->
-                                        controller.handleTap(offset.x, offset.y, size.width.toFloat(), size.height.toFloat())
-                                    }
+                                    detectTapGestures(
+                                        onTap = { offset ->
+                                            controller.handleTap(offset.x, offset.y, size.width.toFloat(), size.height.toFloat())
+                                        },
+                                        onLongPress = { onParagraphLongPress() }
+                                    )
                                 }
                         ) {
                             ReaderPageSurface(
@@ -244,6 +269,14 @@ fun ReaderScreen(
             onToggleDualColumn = { controller.setDualColumnInLandscape(it) },
             onJumpBookmark = { controller.jumpToBookmark(it) },
             onDeleteBookmark = { controller.deleteBookmark(it) },
+            onSelectPage = { controller.jumpToPage(it) },
+            onDismissParagraphDock = { controller.dismissParagraphDock() },
+            onHighlightParagraph = { controller.toggleParagraphHighlight(it) },
+            onCopyParagraph = { excerpt ->
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                clipboard?.setPrimaryClip(ClipData.newPlainText("guanye_paragraph", excerpt))
+                controller.showStatusBanner("已复制该段正文")
+            },
             onSelectAlternateSource = { controller.switchSource(it) },
             onToggleReplaceRule = { controller.toggleReplaceRule(it) },
             onToggleHighlightRule = { controller.toggleHighlightRule(it) },

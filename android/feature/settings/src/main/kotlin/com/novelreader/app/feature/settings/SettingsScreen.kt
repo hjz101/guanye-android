@@ -1,8 +1,11 @@
 package com.novelreader.app.feature.settings
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -23,16 +27,23 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Translate
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
@@ -50,6 +61,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -83,6 +98,10 @@ fun SettingsScreen(
     onImportThemeFile: () -> Unit = {},
     onImportFontFile: () -> Unit = {},
     onOpenSection: (String) -> Unit = {},
+    todayReadingMinutes: Int = 0,
+    streakDays: Int = 0,
+    last7DayMinutes: List<Int> = emptyList(),
+    onOpenJournal: () -> Unit = {},
     dockVisibility: DockVisibilityStore? = LocalDockVisibilityStore.current,
     modifier: Modifier = Modifier
 ) {
@@ -110,19 +129,24 @@ fun SettingsScreen(
             onThemeStateChanged(holder.uiState.value)
         },
         onOpenSection = onOpenSection,
+        todayReadingMinutes = todayReadingMinutes,
+        streakDays = streakDays,
+        last7DayMinutes = last7DayMinutes,
+        onOpenJournal = onOpenJournal,
         dockVisibility = dockVisibility,
         modifier = modifier
     )
 }
 
 /**
- * Phase 1 InsetGrouped Liquid Glass Settings screen mirroring iOS Settings hierarchy:
- * 1. 外观与主题工坊 (pushes [ThemeStudioScreen] and hides the main dock via [HideMainDockEffect])
- * 2. 阅读排版与字体
- * 3. 书源与追更
- * 4. WebDAV 与时光机备份
- * 5. Wi-Fi 传书与诊断
+ * 1:1 iOS Settings Dashboard (`SettingsView.swift`):
+ * - Top row: `设置` large title + top-right Sun/Moon Liquid Glass Orb (tap toggles Light/Dark;
+ *   long-press opens DropdownMenu for 跟随系统 / 浅色 / 深色)
+ * - Journal Bento Strip Card with 7-day mini bar chart -> jumps to Journal
+ * - Unified Appearance & Theme Hero Card -> opens `ThemeStudioScreen`
+ * - 5 clean InsetGrouped sections in exact iOS order + `BackHandler` for all sub-routes
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SettingsScreen(
     themeState: ThemeStudioUiState,
@@ -133,6 +157,10 @@ fun SettingsScreen(
     onImportFontFile: () -> Unit = {},
     onDeleteFont: (String) -> Unit = {},
     onOpenSection: (String) -> Unit = {},
+    todayReadingMinutes: Int = 0,
+    streakDays: Int = 0,
+    last7DayMinutes: List<Int> = emptyList(),
+    onOpenJournal: () -> Unit = {},
     bookSources: List<BookSourceEntity> = emptyList(),
     sourceHealthByUrl: Map<String, BookSourceHealthStatus> = emptyMap(),
     onToggleSourceEnabled: (BookSourceEntity) -> Unit = {},
@@ -179,6 +207,10 @@ fun SettingsScreen(
     modifier: Modifier = Modifier
 ) {
     var route by rememberSaveable { mutableStateOf(SettingsRoute.ROOT) }
+
+    BackHandler(enabled = route != SettingsRoute.ROOT) {
+        route = SettingsRoute.ROOT
+    }
 
     when (route) {
         SettingsRoute.THEME_STUDIO -> {
@@ -322,6 +354,11 @@ fun SettingsScreen(
     }
 
     val palette = LocalAppSkinPalette.current
+    var showAppearanceMenu by remember { mutableStateOf(false) }
+    val enabledSourcesCount = remember(bookSources) { bookSources.count { it.enabled } }
+    val activeSwatch = remember(themeState.activePack.id, palette.isDarkAppearance) {
+        AppSkinPalette.lightweightSwatchColors(themeState.activePack, isDark = palette.isDarkAppearance)
+    }
     val scrollConnection = dockVisibility?.let { rememberDockScrollCollapseConnection(it) }
     val scrollModifier = if (scrollConnection != null) {
         Modifier.nestedScroll(scrollConnection)
@@ -338,124 +375,253 @@ fun SettingsScreen(
             contentPadding = PaddingValues(
                 start = 18.dp,
                 end = 18.dp,
-                top = 14.dp,
+                top = 12.dp,
                 bottom = 112.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // 1. Minimal Header + Top-Right Sun/Moon Liquid Glass Orb (tap toggle, long-press 3-mode menu)
             item(key = "header") {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "观页 Android · 全栈免 GMS",
-                        fontSize = 12.sp,
-                        color = palette.inkMuted
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Text(
                         text = "设置",
                         fontSize = 30.sp,
                         fontWeight = FontWeight.Bold,
                         color = palette.inkPrimary
                     )
+
+                    Box {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .liquidGlassSurface(palette = palette, shape = CircleShape, interactive = true)
+                                .semantics {
+                                    role = Role.Button
+                                    contentDescription = "切换浅色与深色模式"
+                                }
+                                .combinedClickable(
+                                    onClick = {
+                                        val next = if (palette.isDarkAppearance) {
+                                            AppAppearanceMode.LIGHT
+                                        } else {
+                                            AppAppearanceMode.DARK
+                                        }
+                                        onSelectAppearanceMode(next)
+                                    },
+                                    onLongClick = { showAppearanceMenu = true }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (palette.isDarkAppearance) {
+                                    Icons.Rounded.DarkMode
+                                } else {
+                                    Icons.Rounded.LightMode
+                                },
+                                contentDescription = null,
+                                tint = palette.inkPrimary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showAppearanceMenu,
+                            onDismissRequest = { showAppearanceMenu = false },
+                            containerColor = palette.cardElevated
+                        ) {
+                            AppAppearanceMode.entries.forEach { mode ->
+                                val selected = themeState.appearanceMode == mode
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = mode.displayName,
+                                            color = if (selected) palette.accent else palette.inkPrimary
+                                        )
+                                    },
+                                    trailingIcon = if (selected) {
+                                        { Icon(Icons.Rounded.Check, contentDescription = null, tint = palette.accent, modifier = Modifier.size(16.dp)) }
+                                    } else null,
+                                    onClick = {
+                                        onSelectAppearanceMode(mode)
+                                        showAppearanceMenu = false
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
-            item(key = "appearance") {
-                SettingsSectionBlock(title = "外观与主题工坊", palette = palette) {
-                    SettingsRowItem(
-                        icon = Icons.Rounded.Star,
-                        title = "主题工坊",
-                        subtitle = "${themeState.activePack.name} · ${themeState.appearanceMode.displayName}",
-                        palette = palette,
-                        onClick = { route = SettingsRoute.THEME_STUDIO }
-                    )
-                    HorizontalDivider(
-                        color = palette.cardBorder,
-                        modifier = Modifier.padding(start = 52.dp)
-                    )
-                    SettingsRowItem(
-                        icon = Icons.Rounded.Build,
-                        title = "主题实时联调（guanye-theme-mcp）",
-                        subtitle = if (themeState.liveBridgeRunning) {
-                            themeState.liveBridgeUrl ?: "运行中"
-                        } else {
-                            "局域网热推皮肤 · 已关闭"
-                        },
-                        palette = palette,
-                        onClick = { route = SettingsRoute.THEME_STUDIO }
-                    )
+            // 2. Journal Bento Strip Card (today minutes + streak + 7-day mini bar chart -> Journal)
+            item(key = "journal_bento") {
+                GroupedStudyCard(
+                    palette = palette,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenJournal)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 56.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = "阅读手账",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.settingsTitleColor,
+                                maxLines = 1
+                            )
+                            Text("·", fontSize = 14.sp, color = palette.settingsSubtitleColor)
+                            Text(
+                                text = "今日 $todayReadingMinutes 分钟",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.settingsTitleColor,
+                                maxLines = 1
+                            )
+                            if (streakDays > 0) {
+                                Text(
+                                    text = "· 连续 $streakDays 天",
+                                    fontSize = 12.sp,
+                                    color = palette.settingsSubtitleColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        SettingsMini7DayBarChart(
+                            minutes = last7DayMinutes,
+                            palette = palette
+                        )
+                    }
                 }
             }
 
-            item(key = "typography") {
-                SettingsSectionBlock(title = "阅读排版与字体", palette = palette) {
-                    SettingsRowItem(
-                        icon = Icons.Rounded.Edit,
-                        title = "自定义字体管理",
-                        subtitle = if (themeState.importedFonts.isEmpty()) {
-                            "使用系统原生字体 · 支持导入 .ttf / .otf"
-                        } else {
-                            "已导入 ${themeState.importedFonts.size} 套自定义字体"
-                        },
-                        palette = palette,
-                        onClick = { route = SettingsRoute.THEME_STUDIO }
-                    )
-                    HorizontalDivider(
-                        color = palette.cardBorder,
-                        modifier = Modifier.padding(start = 52.dp)
-                    )
-                    SettingsRowItem(
-                        icon = Icons.Rounded.Settings,
-                        title = "听书与朗读语音（TTS）",
-                        subtitle = "系统 TTS / EdgeTTS / 自定义 HTTP · 智能跳过静音",
-                        palette = palette,
-                        onClick = { route = SettingsRoute.TTS_VOICE }
-                    )
-                    HorizontalDivider(
-                        color = palette.cardBorder,
-                        modifier = Modifier.padding(start = 52.dp)
-                    )
-                    SettingsRowItem(
-                        icon = Icons.Rounded.Build,
-                        title = "替换与高亮规则管理",
-                        subtitle = "替换 ${replaceRules.size} 条 · 高亮 ${highlightRules.size} 条 · Legado JSON",
-                        palette = palette,
-                        onClick = { route = SettingsRoute.RULES_MANAGER }
-                    )
-                    HorizontalDivider(
-                        color = palette.cardBorder,
-                        modifier = Modifier.padding(start = 52.dp)
-                    )
-                    SettingsRowItem(
-                        icon = Icons.Rounded.Star,
-                        title = "AI 伴读设置",
-                        subtitle = "OpenAI 兼容 SSE 流式伴读 · 无剧透边界保护",
-                        palette = palette,
-                        onClick = { route = SettingsRoute.AI_COMPANION }
-                    )
-                    HorizontalDivider(
-                        color = palette.cardBorder,
-                        modifier = Modifier.padding(start = 52.dp)
-                    )
-                    SettingsRowItem(
-                        icon = Icons.Rounded.Star,
-                        title = "翻译与漫画 OCR（免 GMS）",
-                        subtitle = "双语对照翻译 · 本地 ONNX / 视觉 AI 识别",
-                        palette = palette,
-                        onClick = { route = SettingsRoute.TRANSLATION_OCR }
-                    )
+            // 3. Unified Appearance & Theme Hero Card -> ThemeStudioScreen
+            item(key = "theme_hero") {
+                GroupedStudyCard(
+                    palette = palette,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { route = SettingsRoute.THEME_STUDIO }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 76.dp)
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // Swatch preview medallion
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(activeSwatch.canvasTop)
+                                .border(1.dp, activeSwatch.cardBorder, RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Palette,
+                                contentDescription = null,
+                                tint = activeSwatch.accent,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = themeState.activePack.name,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.settingsTitleColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CapsuleShape)
+                                        .background(palette.accent.copy(alpha = 0.14f))
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = palette.glassMaterialStyle.displayName,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.accent,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            Text(
+                                text = themeState.activePack.tagline,
+                                fontSize = 12.sp,
+                                color = palette.settingsSubtitleColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(activeSwatch.canvasTop, activeSwatch.cardSurface, activeSwatch.accent).forEach { dot ->
+                                    Box(
+                                        modifier = Modifier
+                                            .size(12.dp)
+                                            .clip(CircleShape)
+                                            .background(dot)
+                                            .border(0.5.dp, palette.cardBorder, CircleShape)
+                                    )
+                                }
+                                Text(
+                                    text = if (themeState.liveBridgeRunning) "MCP 联调中" else "主题工坊与自定义字体",
+                                    fontSize = 11.sp,
+                                    color = if (themeState.liveBridgeRunning) palette.accent else palette.inkMuted,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = palette.inkMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
 
-            item(key = "sources") {
-                SettingsSectionBlock(title = "书源与追更", palette = palette) {
+            // 组1 书源与接口
+            item(key = "group_sources") {
+                SettingsSectionBlock(title = "书源与接口", palette = palette) {
                     SettingsRowItem(
                         icon = Icons.Rounded.Refresh,
-                        title = "书源管理与单源调试",
-                        subtitle = if (bookSources.isEmpty()) {
-                            "Legado 3.0 兼容 · 追更雷达 3 路并发 / 30s 限时"
-                        } else {
-                            "共 ${bookSources.size} 个书源 · 支持导入导出与规则调试"
-                        },
+                        title = "开源书源 3.0",
+                        subtitle = if (bookSources.isEmpty()) "导入 Legado 3.0 书源与规则调试" else "$enabledSourcesCount / ${bookSources.size} 启用",
                         palette = palette,
                         onClick = { route = SettingsRoute.BOOK_SOURCES }
                     )
@@ -465,54 +631,82 @@ fun SettingsScreen(
                     )
                     SettingsRowItem(
                         icon = Icons.Rounded.Share,
-                        title = "自有 API 与 OPDS 书库",
-                        subtitle = "REST 端点 + Bearer Token · OPDS 1.2 Atom 浏览",
+                        title = "自有后端 API & OPDS",
+                        subtitle = "REST 端点 + Bearer Token · OPDS 1.2 私有书库",
                         palette = palette,
                         onClick = { route = SettingsRoute.CUSTOM_API_OPDS }
                     )
                 }
             }
 
-            item(key = "backup") {
-                SettingsSectionBlock(title = "WebDAV 与时光机备份", palette = palette) {
+            // 组2 阅读、听书与 AI
+            item(key = "group_reading_ai") {
+                SettingsSectionBlock(title = "阅读、听书与 AI", palette = palette) {
                     SettingsRowItem(
-                        icon = Icons.Rounded.Share,
-                        title = "WebDAV 云同步（Schema v4）",
-                        subtitle = "与 iOS 端增量合并互通 · 冲突中心",
+                        icon = Icons.Rounded.GraphicEq,
+                        title = "TTS 听书引擎",
+                        subtitle = "系统 TTS / EdgeTTS / 自定义 HTTP · 智能跳过静音",
                         palette = palette,
-                        onClick = { route = SettingsRoute.WEBDAV_BACKUP }
+                        onClick = { route = SettingsRoute.TTS_VOICE }
                     )
                     HorizontalDivider(
                         color = palette.cardBorder,
                         modifier = Modifier.padding(start = 52.dp)
                     )
                     SettingsRowItem(
-                        icon = Icons.Rounded.Lock,
-                        title = "本地加密时光机（.guanyebackup）",
-                        subtitle = "AES-256-GCM 跨端字节级兼容",
+                        icon = Icons.Rounded.AutoAwesome,
+                        title = "AI 伴读配置",
+                        subtitle = "OpenAI 兼容 SSE 流式伴读 · 无剧透边界保护",
+                        palette = palette,
+                        onClick = { route = SettingsRoute.AI_COMPANION }
+                    )
+                    HorizontalDivider(
+                        color = palette.cardBorder,
+                        modifier = Modifier.padding(start = 52.dp)
+                    )
+                    SettingsRowItem(
+                        icon = Icons.Rounded.Translate,
+                        title = "翻译与 OCR（免 GMS）",
+                        subtitle = "双语对照翻译 · 本地 ONNX / 视觉 AI 识别",
+                        palette = palette,
+                        onClick = { route = SettingsRoute.TRANSLATION_OCR }
+                    )
+                }
+            }
+
+            // 组3 规则与净化
+            item(key = "group_rules") {
+                SettingsSectionBlock(title = "规则与净化", palette = palette) {
+                    SettingsRowItem(
+                        icon = Icons.Rounded.Tune,
+                        title = "替换与高亮规则",
+                        subtitle = "替换 ${replaceRules.size} 条 · 高亮 ${highlightRules.size} 条 · Legado JSON",
+                        palette = palette,
+                        onClick = { route = SettingsRoute.RULES_MANAGER }
+                    )
+                }
+            }
+
+            // 组4 同步与存储
+            item(key = "group_sync") {
+                SettingsSectionBlock(title = "同步与存储", palette = palette) {
+                    SettingsRowItem(
+                        icon = Icons.Rounded.CloudSync,
+                        title = "WebDAV 与时光机备份",
+                        subtitle = "WebDAV Schema v4 合并同步 · .guanyebackup 加密快照",
                         palette = palette,
                         onClick = { route = SettingsRoute.WEBDAV_BACKUP }
                     )
                 }
             }
 
-            item(key = "transfer_diag") {
-                SettingsSectionBlock(title = "Wi-Fi 传书与诊断", palette = palette) {
-                    SettingsRowItem(
-                        icon = Icons.Rounded.Share,
-                        title = "局域网 Wi-Fi 传书",
-                        subtitle = "支持与 iOS / 浏览器局域网直传书籍与主题",
-                        palette = palette,
-                        onClick = { onOpenSection("wifi_transfer") }
-                    )
-                    HorizontalDivider(
-                        color = palette.cardBorder,
-                        modifier = Modifier.padding(start = 52.dp)
-                    )
+            // 组5 隐私与诊断
+            item(key = "group_privacy_diag") {
+                SettingsSectionBlock(title = "隐私与诊断", palette = palette) {
                     SettingsRowItem(
                         icon = Icons.Rounded.Lock,
-                        title = "隐私锁与防截屏",
-                        subtitle = "BiometricPrompt 生物识别 · FLAG_SECURE · 锁定中断追更",
+                        title = "生物识别隐私锁",
+                        subtitle = "BiometricPrompt · FLAG_SECURE · 锁定中断追更",
                         palette = palette,
                         onClick = { route = SettingsRoute.PRIVACY_LOCK }
                     )
@@ -522,13 +716,42 @@ fun SettingsScreen(
                     )
                     SettingsRowItem(
                         icon = Icons.Rounded.Info,
-                        title = "运行诊断日志",
+                        title = "诊断日志中心",
                         subtitle = "已记录 ${diagnosticLogs.size} 条 · 导出自动脱敏凭据",
                         palette = palette,
                         onClick = { route = SettingsRoute.DIAGNOSTIC_LOGS }
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SettingsMini7DayBarChart(
+    minutes: List<Int>,
+    palette: AppSkinPalette
+) {
+    val padded = remember(minutes) {
+        val tail = minutes.takeLast(7)
+        if (tail.size >= 7) tail else List(7 - tail.size) { 0 } + tail
+    }
+    val maxVal = remember(padded) { padded.maxOrNull()?.coerceAtLeast(1) ?: 1 }
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.Bottom,
+        modifier = Modifier.height(24.dp)
+    ) {
+        padded.forEach { mins ->
+            val ratio = (mins.toFloat() / maxVal.toFloat()).coerceIn(0f, 1f)
+            val barHeightDp = if (mins <= 0) 4.dp else (6f + ratio * 18f).dp
+            Box(
+                modifier = Modifier
+                    .width(5.dp)
+                    .height(barHeightDp)
+                    .clip(CapsuleShape)
+                    .background(if (mins > 0) palette.accent else palette.cardBorder)
+            )
         }
     }
 }
