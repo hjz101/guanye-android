@@ -505,4 +505,48 @@ class ReaderControllerTest {
         assertEquals(null, controller.state.value.selectedParagraphExcerpt)
         controller.close()
     }
+
+    @Test
+    fun `v0321 jumpHistoryStack records non-sequential jumps, returns to origin, and swipeUpToExit toggles`() {
+        val fiveChapters = (0..4).map { idx ->
+            ReaderChapterItem(
+                index = idx,
+                title = "第${idx + 1}章 篇章${idx + 1}",
+                content = (1..10).joinToString("\n") { "第${idx + 1}章第${it}段：灰雾之上星辰静谧闪烁，古老的青铜长桌巍然矗立。" }
+            )
+        }
+        val controller = ReaderController(
+            bookId = "v21-jump-1",
+            bookTitle = "诡秘之主",
+            chapters = fiveChapters
+        )
+
+        controller.nextPage()
+        val originalOffset = controller.state.value.currentCharOffset
+        assertEquals(0, controller.state.value.currentChapterIndex)
+
+        // Sequential adjacent jump (0 -> 1) does NOT clutter jump-back history
+        controller.jumpToChapter(1)
+        assertEquals(0, controller.state.value.jumpHistoryDepth)
+
+        // Non-sequential jump (1 -> 4) records origin on stack
+        controller.jumpToChapter(4)
+        assertEquals(4, controller.state.value.currentChapterIndex)
+        assertEquals(1, controller.state.value.jumpHistoryDepth)
+        assertEquals(1, controller.state.value.jumpHistoryOrigin?.chapterIndex)
+
+        // Jump back pops history and restores chapter 1
+        assertTrue(controller.jumpBackToPreviousOrigin())
+        assertEquals(1, controller.state.value.currentChapterIndex)
+        assertEquals(0, controller.state.value.jumpHistoryDepth)
+
+        // Swipe-up-to-exit toggle & fingerprint source alignment
+        assertFalse(controller.state.value.swipeUpToExitEnabled)
+        controller.setSwipeUpToExitEnabled(true)
+        assertTrue(controller.state.value.swipeUpToExitEnabled)
+
+        val aligned = controller.alignOffsetInNewSourceText("【新源】\n" + fiveChapters[1].content)
+        assertTrue(aligned >= 0 && originalOffset >= 0)
+        controller.close()
+    }
 }

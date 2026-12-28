@@ -97,9 +97,33 @@ fun DiscoverScreen(
     onSelectExploreCategory: (source: DiscoverSourceSummary, category: ExploreCategory) -> Unit = { _, _ -> },
     onOpenBookDetail: (result: SearchBookResult, alternates: List<SearchBookResult>) -> Unit = { _, _ -> },
     onManageSources: () -> Unit = {},
+    booklistPlazaItems: List<CommunityBooklistUi> = emptyList(),
+    isLoadingBooklistPlaza: Boolean = false,
+    booklistPlazaError: String? = null,
+    onOpenBooklistPlaza: (() -> Unit)? = null,
+    onRefreshBooklistPlaza: (BooklistPlazaSort, String) -> Unit = { _, _ -> },
+    onToggleBooklistLike: (String) -> Unit = {},
+    onImportBooklistBook: (booklistId: String, bookTitle: String) -> Unit = { _, _ -> },
+    onPublishBooklist: (title: String, description: String, bookTitles: List<String>) -> Unit = { _, _, _ -> },
     dockVisibility: DockVisibilityStore? = LocalDockVisibilityStore.current,
     modifier: Modifier = Modifier
 ) {
+    var showInlineBooklistPlaza by rememberSaveable { mutableStateOf(false) }
+    if (showInlineBooklistPlaza) {
+        BooklistPlazaScreen(
+            booklists = booklistPlazaItems,
+            isLoading = isLoadingBooklistPlaza,
+            errorMessage = booklistPlazaError,
+            onBack = { showInlineBooklistPlaza = false },
+            onRefresh = onRefreshBooklistPlaza,
+            onToggleLike = onToggleBooklistLike,
+            onImportOrSearchBook = onImportBooklistBook,
+            onPublishBooklist = onPublishBooklist,
+            dockVisibility = dockVisibility,
+            modifier = modifier
+        )
+        return
+    }
     val holder = remember { DiscoverStateHolder(initialSources = sources) }
     LaunchedEffect(sources) { holder.setSources(sources) }
     LaunchedEffect(exploreBooks, exploreError, isLoadingExplore) {
@@ -157,17 +181,34 @@ fun DiscoverScreen(
                                     color = palette.inkPrimary
                                 )
                             }
-                            LiquidGlassIconOrb(
-                                onClick = onManageSources,
-                                palette = palette,
-                                contentDescription = "导入或管理书源"
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = null,
-                                    tint = palette.accent,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                                LiquidGlassCapsuleButton(
+                                    onClick = {
+                                        if (onOpenBooklistPlaza != null) {
+                                            onOpenBooklistPlaza()
+                                        } else {
+                                            showInlineBooklistPlaza = true
+                                        }
+                                    },
+                                    palette = palette
+                                ) {
+                                    Text("书荒广场", fontSize = 12.sp)
+                                }
+                                LiquidGlassIconOrb(
+                                    onClick = onManageSources,
+                                    palette = palette,
+                                    contentDescription = "导入或管理书源"
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = null,
+                                        tint = palette.accent,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
                             }
                         }
 

@@ -13,9 +13,15 @@ import kotlinx.coroutines.flow.update
 
 enum class SettingsRoute {
     ROOT,
+    HUB_SOURCES,
+    HUB_READING_AUDIO,
+    HUB_CLOUD_BACKUP,
+    HUB_AI_SYSTEM,
     THEME_STUDIO,
+    THEME_ONLINE_STORE,
     BOOK_SOURCES,
     WEBDAV_BACKUP,
+    CLOUD_SPACE,
     CUSTOM_API_OPDS,
     TTS_VOICE,
     RULES_MANAGER,

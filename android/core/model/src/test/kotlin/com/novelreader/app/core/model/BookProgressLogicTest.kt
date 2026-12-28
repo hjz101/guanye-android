@@ -59,8 +59,8 @@ class BookProgressLogicTest {
     }
 
     @Test
-    fun `BookSourceType covers all 10 cases and maps media categories`() {
-        assertEquals(10, BookSourceType.entries.size)
+    fun `BookSourceType covers all 11 cases and maps media categories`() {
+        assertEquals(11, BookSourceType.entries.size)
         assertEquals(6, BookReadingStatus.entries.size)
         assertTrue(BookSourceType.LOCAL_AUDIO.isAudio)
         assertTrue(BookSourceType.LEGADO_AUDIO.isAudio)
@@ -68,6 +68,7 @@ class BookProgressLogicTest {
         assertTrue(BookSourceType.LEGADO_MANGA.isManga)
         assertTrue(BookSourceType.LEGADO_VIDEO.isVideo)
         assertEquals(BookMediaCategory.NOVEL, BookSourceType.LOCAL_TXT.mediaCategory)
+        assertEquals(BookMediaCategory.NOVEL, BookSourceType.LOCAL_MOBI.mediaCategory)
         assertEquals(BookMediaCategory.MANGA, BookSourceType.LOCAL_CBZ.mediaCategory)
         assertEquals(BookMediaCategory.AUDIO, BookSourceType.LEGADO_AUDIO.mediaCategory)
         assertEquals(BookMediaCategory.VIDEO, BookSourceType.LEGADO_VIDEO.mediaCategory)

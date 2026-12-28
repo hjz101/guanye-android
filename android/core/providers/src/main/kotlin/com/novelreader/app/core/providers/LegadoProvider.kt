@@ -461,16 +461,56 @@ class LegadoProvider(
 
     private fun resolveUrlRule(rawUrl: String, engine: LegadoRuleEngine): String {
         val trimmed = rawUrl.trim()
-        return if (trimmed.contains("<js>") || trimmed.contains("@js:")) {
+        val hasJsBlock = trimmed.contains("<js>") || trimmed.contains("@js:")
+        val hasDynamicTemplate = trimmed.contains("{{") && trimmed.contains("}}") &&
+            trimmed.replace("{{key}}", "").replace("{{page}}", "").replace("{{baseUrl}}", "").contains("{{")
+        return if (hasJsBlock || hasDynamicTemplate) {
             engine.evaluateString(trimmed, "")
         } else {
             trimmed
         }
     }
 
+    /** Purges all persisted runtime cookies, login headers, and sandbox KV for this source (`13b5ef6`). */
+    fun purgeSourceData() {
+        networkClient.cookieJar.purgeSourceState(source.bookSourceUrl)
+        (jsSandbox as? LegadoJsSandbox)?.purgeSourceStorage(source.bookSourceUrl)
+    }
+
     companion object {
         const val MAX_TOC_PAGES = 30
         const val MAX_CONTENT_PAGES = 15
+
+        /**
+         * Distinguishes pure JS action items (e.g. `{{java.startBrowser(...)}}`) from template explore
+         * URLs (e.g. `{{jmBase()}}/latest?page={{page}}`) which contain path segments outside `{{...}}` (`7c85e0a`).
+         */
+        fun isPureJsActionUrl(rawUrl: String): Boolean {
+            val trimmed = rawUrl.trim()
+            if (!trimmed.startsWith("{{") || !trimmed.endsWith("}}")) return false
+            val firstClose = trimmed.indexOf("}}")
+            return firstClose == trimmed.length - 2
+        }
+
+        /**
+         * Parses a Legado `exploreUrl` string (`title::url\n...` or JSON array), preserving template
+         * explore URLs (`{{jmBase()}}/latest?page={{page}}`) while excluding pure JS action buttons.
+         */
+        fun parseExploreCategories(exploreUrl: String?): List<Pair<String, String>> {
+            val raw = exploreUrl?.trim().orEmpty()
+            if (raw.isEmpty()) return emptyList()
+            val out = mutableListOf<Pair<String, String>>()
+            for (rawLine in raw.split('\n', '&')) {
+                val line = rawLine.trim()
+                if (line.isEmpty() || !line.contains("::")) continue
+                val title = line.substringBefore("::").trim()
+                val url = line.substringAfter("::").trim()
+                if (title.isEmpty() || url.isEmpty()) continue
+                if (isPureJsActionUrl(url)) continue
+                out.add(title to url)
+            }
+            return out
+        }
 
         /**
          * Aggregated multi-source concurrent search grouped by normalized `title + author`,

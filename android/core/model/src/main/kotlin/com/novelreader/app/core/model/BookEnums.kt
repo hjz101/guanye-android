@@ -11,6 +11,9 @@ enum class BookSourceType(val rawValue: String) {
     @SerialName("localEPUB")
     LOCAL_EPUB("localEPUB"),
 
+    @SerialName("localMOBI")
+    LOCAL_MOBI("localMOBI"),
+
     @SerialName("localAudio")
     LOCAL_AUDIO("localAudio"),
 
@@ -59,6 +62,7 @@ enum class BookSourceType(val rawValue: String) {
         get() = when (this) {
             LOCAL_TXT -> "本地 TXT"
             LOCAL_EPUB -> "本地 EPUB"
+            LOCAL_MOBI -> "本地 MOBI/AZW3"
             LOCAL_AUDIO -> "本地有声"
             LOCAL_PDF -> "本地 PDF"
             LOCAL_CBZ -> "本地漫画包"

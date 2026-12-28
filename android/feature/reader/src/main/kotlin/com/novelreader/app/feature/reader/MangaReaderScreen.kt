@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,14 +26,20 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CropFree
+import androidx.compose.material.icons.rounded.MovieFilter
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -54,6 +61,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.novelreader.app.core.reader.media.MangaBubbleOverlay
+import com.novelreader.app.core.reader.media.MangaJmUnscrambler
+import com.novelreader.app.core.reader.media.MangaMotionDramaEngine
 import com.novelreader.app.core.reader.media.MangaPanelDetector
 import com.novelreader.app.core.reader.media.MangaReadingMode
 import com.novelreader.app.core.reader.media.NormalizedPanelRect
@@ -63,12 +72,14 @@ import com.novelreader.app.core.uiglass.HideMainDockEffect
 import com.novelreader.app.core.uiglass.LiquidGlassCapsuleButton
 import com.novelreader.app.core.uiglass.LiquidGlassIconOrb
 import com.novelreader.app.core.uiglass.liquidGlassSurface
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * Phase 3 Manga Reader supporting Webtoon vertical scroll, RTL/LTR/Double-Page horizontal paging,
- * pinch-to-zoom, Guided View panel stepper, and GMS-free bubble translation overlay.
+ * Manga Reader supporting Webtoon vertical scroll, RTL/LTR/Double-Page (`+1` spread offset),
+ * pinch-to-zoom, Guided View panel stepper, Motion Drama auto-pan mode, JM strip unscrambler toggle,
+ * single-line non-wrapping bottom HUD, and GMS-free bubble translation overlay.
  */
 @Composable
 fun MangaReaderScreen(
@@ -89,9 +100,46 @@ fun MangaReaderScreen(
     var hudVisible by remember { mutableStateOf(false) }
     var guidedViewEnabled by remember { mutableStateOf(false) }
     var guidedPanelIndex by remember { mutableIntStateOf(0) }
+    var spreadOffsetEnabled by remember { mutableStateOf(false) }
+    var jmUnscrambleEnabled by remember { mutableStateOf(true) }
+    var motionDramaActive by remember { mutableStateOf(false) }
+    var motionDramaPaused by remember { mutableStateOf(false) }
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     var currentPageIdx by remember { mutableIntStateOf(0) }
+
+    val spreadPairs = remember(pageModels.size, spreadOffsetEnabled) {
+        MangaMotionDramaEngine.computeSpreadPairs(pageModels.size, spreadOffsetEnabled)
+    }
+
+    val currentPageUrl = pageModels.getOrNull(currentPageIdx) as? String
+    val detectedJmStrips = remember(currentPageUrl, jmUnscrambleEnabled) {
+        if (jmUnscrambleEnabled && currentPageUrl != null) MangaJmUnscrambler.computeSliceCount(currentPageUrl) else null
+    }
+
+    val currentMotionSteps = remember(currentPageIdx, panelsByPage, bubbleOverlaysByPage, readingMode) {
+        MangaMotionDramaEngine.buildMotionSequence(
+            pageIndex = currentPageIdx,
+            panels = panelsByPage[currentPageIdx].orEmpty(),
+            bubbles = bubbleOverlaysByPage[currentPageIdx].orEmpty(),
+            rightToLeft = readingMode == MangaReadingMode.RTL
+        )
+    }
+    val activeMotionStep = if (motionDramaActive && currentMotionSteps.isNotEmpty()) {
+        currentMotionSteps[guidedPanelIndex.coerceIn(0, currentMotionSteps.lastIndex)]
+    } else null
+
+    LaunchedEffect(motionDramaActive, motionDramaPaused, currentPageIdx, guidedPanelIndex, currentMotionSteps) {
+        if (motionDramaActive && !motionDramaPaused && currentMotionSteps.isNotEmpty()) {
+            val step = currentMotionSteps[guidedPanelIndex.coerceIn(0, currentMotionSteps.lastIndex)]
+            delay(step.holdDurationMillis)
+            if (guidedPanelIndex + 1 < currentMotionSteps.size) {
+                guidedPanelIndex++
+            } else {
+                guidedPanelIndex = 0
+            }
+        }
+    }
 
     Box(
         modifier = modifier
@@ -138,10 +186,14 @@ fun MangaReaderScreen(
             }
         } else {
             val isDouble = readingMode == MangaReadingMode.DOUBLE_PAGE
-            val pageCount = if (isDouble) (pageModels.size + 1) / 2 else pageModels.size
+            val pageCount = if (isDouble) spreadPairs.size else pageModels.size
             val pagerState = rememberPagerState(pageCount = { pageCount.coerceAtLeast(1) })
             val scope = rememberCoroutineScope()
-            currentPageIdx = pagerState.currentPage
+            currentPageIdx = if (isDouble) {
+                spreadPairs.getOrNull(pagerState.currentPage)?.first ?: 0
+            } else {
+                pagerState.currentPage
+            }
 
             HorizontalPager(
                 state = pagerState,
@@ -149,20 +201,21 @@ fun MangaReaderScreen(
                 modifier = Modifier.fillMaxSize()
             ) { page ->
                 if (isDouble) {
-                    val leftIdx = page * 2
-                    val rightIdx = leftIdx + 1
+                    val pair = spreadPairs.getOrNull(page)
+                    val firstIdx = pair?.first ?: (page * 2)
+                    val secondIdx = pair?.second
                     Row(modifier = Modifier.fillMaxSize()) {
                         MangaPageImageWithOverlays(
-                            model = pageModels.getOrNull(leftIdx),
-                            overlays = bubbleOverlaysByPage[leftIdx].orEmpty(),
+                            model = pageModels.getOrNull(firstIdx),
+                            overlays = bubbleOverlaysByPage[firstIdx].orEmpty(),
                             activePanel = null,
                             palette = palette,
                             modifier = Modifier.weight(1f).fillMaxSize()
                         )
-                        if (rightIdx < pageModels.size) {
+                        if (secondIdx != null && secondIdx < pageModels.size) {
                             MangaPageImageWithOverlays(
-                                model = pageModels[rightIdx],
-                                overlays = bubbleOverlaysByPage[rightIdx].orEmpty(),
+                                model = pageModels[secondIdx],
+                                overlays = bubbleOverlaysByPage[secondIdx].orEmpty(),
                                 activePanel = null,
                                 palette = palette,
                                 modifier = Modifier.weight(1f).fillMaxSize()
@@ -172,7 +225,11 @@ fun MangaReaderScreen(
                 } else {
                     val panels = panelsByPage[page]
                         ?: remember(readingMode) { MangaPanelDetector.fallbackQuadrants(readingMode == MangaReadingMode.RTL) }
-                    val activePanel = if (guidedViewEnabled) panels.getOrNull(guidedPanelIndex % panels.size) else null
+                    val activePanel = when {
+                        motionDramaActive -> activeMotionStep?.panelRect
+                        guidedViewEnabled -> panels.getOrNull(guidedPanelIndex % panels.size)
+                        else -> null
+                    }
                     MangaPageImageWithOverlays(
                         model = pageModels[page],
                         overlays = bubbleOverlaysByPage[page].orEmpty(),
@@ -198,8 +255,67 @@ fun MangaReaderScreen(
                 }
             }
 
-            // Guided View stepper pill when active
-            if (guidedViewEnabled) {
+            // Motion Drama caption & transport pill when active
+            if (motionDramaActive) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = if (hudVisible) 92.dp else 22.dp)
+                        .fillMaxWidth()
+                        .liquidGlassSurface(palette = palette, shape = RoundedCornerShape(22.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = activeMotionStep?.captions?.firstOrNull() ?: "（有声漫剧 · 自动运镜分镜 ${guidedPanelIndex + 1}）",
+                        color = palette.inkPrimary,
+                        fontSize = 13.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        LiquidGlassCapsuleButton(
+                            onClick = { motionDramaPaused = !motionDramaPaused },
+                            palette = palette
+                        ) {
+                            Icon(
+                                imageVector = if (motionDramaPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                                contentDescription = null,
+                                tint = palette.accent
+                            )
+                            Text(if (motionDramaPaused) "继续" else "暂停", color = palette.inkPrimary, fontSize = 12.sp)
+                        }
+                        LiquidGlassCapsuleButton(
+                            onClick = {
+                                if (guidedPanelIndex + 1 < currentMotionSteps.size) {
+                                    guidedPanelIndex++
+                                } else if (pagerState.currentPage + 1 < pageCount) {
+                                    guidedPanelIndex = 0
+                                    scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+                                }
+                            },
+                            palette = palette
+                        ) {
+                            Text("下一分镜", color = palette.inkPrimary, fontSize = 12.sp)
+                        }
+                        LiquidGlassCapsuleButton(
+                            onClick = {
+                                motionDramaActive = false
+                                motionDramaPaused = false
+                            },
+                            palette = palette
+                        ) {
+                            Icon(Icons.Rounded.Stop, contentDescription = null, tint = palette.destructiveInk)
+                            Text("退出", color = palette.destructiveInk, fontSize = 12.sp)
+                        }
+                    }
+                }
+            } else if (guidedViewEnabled) {
+                // Guided View stepper pill when active
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -228,7 +344,7 @@ fun MangaReaderScreen(
             }
         }
 
-        // Collapsible Liquid Glass HUD
+        // Top Collapsible Liquid Glass HUD
         AnimatedVisibility(
             visible = hudVisible,
             enter = fadeIn(),
@@ -253,8 +369,22 @@ fun MangaReaderScreen(
                         .liquidGlassSurface(palette = palette, shape = RoundedCornerShape(22.dp))
                         .padding(horizontal = 14.dp, vertical = 6.dp)
                 ) {
-                    Text(chapterTitle.ifEmpty { bookTitle }, color = palette.inkPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("$bookTitle · 共 ${pageModels.size} 页", color = palette.inkSecondary, fontSize = 11.sp, maxLines = 1)
+                    Text(
+                        text = chapterTitle.ifEmpty { bookTitle },
+                        color = palette.inkPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val jmTag = if (detectedJmStrips != null) " · JM还原(${detectedJmStrips}段)" else ""
+                    Text(
+                        text = "$bookTitle · 共 ${pageModels.size} 页$jmTag",
+                        color = palette.inkSecondary,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 LiquidGlassIconOrb(
                     onClick = { onRequestBubbleTranslate(currentPageIdx) },
@@ -262,6 +392,25 @@ fun MangaReaderScreen(
                     contentDescription = "漫画气泡翻译"
                 ) {
                     Icon(Icons.Rounded.Translate, contentDescription = null, tint = palette.inkPrimary)
+                }
+                LiquidGlassIconOrb(
+                    onClick = {
+                        motionDramaActive = !motionDramaActive
+                        motionDramaPaused = false
+                        if (motionDramaActive && readingMode == MangaReadingMode.WEBTOON) {
+                            readingMode = MangaReadingMode.RTL
+                        }
+                        guidedPanelIndex = 0
+                    },
+                    palette = palette,
+                    tint = if (motionDramaActive) palette.accent.copy(alpha = 0.22f) else null,
+                    contentDescription = "有声漫剧模式"
+                ) {
+                    Icon(
+                        Icons.Rounded.MovieFilter,
+                        contentDescription = null,
+                        tint = if (motionDramaActive) palette.accent else palette.inkPrimary
+                    )
                 }
                 LiquidGlassIconOrb(
                     onClick = {
@@ -277,6 +426,7 @@ fun MangaReaderScreen(
             }
         }
 
+        // Bottom HUD: strictly single-line horizontal controls (never wraps on narrow screens, commit 4f0326b)
         AnimatedVisibility(
             visible = hudVisible,
             enter = fadeIn(),
@@ -290,35 +440,68 @@ fun MangaReaderScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .liquidGlassSurface(palette = palette, shape = RoundedCornerShape(24.dp))
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 10.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 MangaReadingMode.entries.forEach { mode ->
                     val selected = readingMode == mode
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 44.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (selected) palette.accent.copy(alpha = 0.18f) else palette.cardSurface)
-                            .border(1.dp, if (selected) palette.accent else palette.cardBorder, RoundedCornerShape(14.dp))
-                            .clickable {
-                                readingMode = mode
-                                zoomScale = 1f
-                                panOffset = Offset.Zero
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = mode.displayName,
-                            color = if (selected) palette.accent else palette.inkPrimary,
-                            fontSize = 12.sp,
-                            maxLines = 1
-                        )
-                    }
+                    MangaHudSingleLineChip(
+                        label = mode.displayName,
+                        selected = selected,
+                        palette = palette,
+                        onClick = {
+                            readingMode = mode
+                            zoomScale = 1f
+                            panOffset = Offset.Zero
+                        }
+                    )
                 }
+                if (readingMode == MangaReadingMode.DOUBLE_PAGE) {
+                    MangaHudSingleLineChip(
+                        label = if (spreadOffsetEnabled) "+1 错位开" else "+1 错位",
+                        selected = spreadOffsetEnabled,
+                        palette = palette,
+                        onClick = { spreadOffsetEnabled = !spreadOffsetEnabled }
+                    )
+                }
+                MangaHudSingleLineChip(
+                    label = if (jmUnscrambleEnabled) "JM还原开" else "JM还原关",
+                    selected = jmUnscrambleEnabled,
+                    palette = palette,
+                    onClick = { jmUnscrambleEnabled = !jmUnscrambleEnabled }
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun MangaHudSingleLineChip(
+    label: String,
+    selected: Boolean,
+    palette: AppSkinPalette,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .defaultMinSize(minWidth = 64.dp, minHeight = 44.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) palette.accent.copy(alpha = 0.18f) else palette.cardSurface)
+            .border(1.dp, if (selected) palette.accent else palette.cardBorder, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (selected) palette.accent else palette.inkPrimary,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 

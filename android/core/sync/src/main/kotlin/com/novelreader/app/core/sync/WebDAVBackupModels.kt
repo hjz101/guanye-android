@@ -35,6 +35,14 @@ val WebDAVBackupJson: Json = Json {
     explicitNulls = false
 }
 
+enum class BackupSyncMode(val displayName: String) {
+    /** Incremental local-overwrites-cloud upload (mirrors iOS commit `06d5e91`): preserves unchecked categories from remote and skips unchanged snapshots via content hash. */
+    INCREMENTAL_LOCAL_WINS("增量备份（本地覆盖云端）"),
+
+    /** Non-destructive merge-restore before upload, keeping newest progress & unioning remote records. */
+    MERGE_RESTORE("合并恢复（双向保留）")
+}
+
 @Serializable
 data class WebDAVBackupScope(
     val booksAndProgress: Boolean = true,
@@ -57,6 +65,10 @@ data class WebDAVBackupScope(
         ).count { it }
 
     val isEmpty: Boolean get() = enabledCount == 0
+
+    /** Whether every JSON snapshot category is selected (excludes binary `localBooks` ZIPs, matching iOS `e7b8d67`). */
+    val isFullSnapshot: Boolean
+        get() = booksAndProgress && sourcesAndRules && notesAndStudy && readerPreferences && customTemplates && themes
 
     val forSilentAutoSync: WebDAVBackupScope
         get() = copy(localBooks = false)
@@ -93,7 +105,8 @@ data class WebDAVSyncProgress(
     val overallFraction: Double,
     val stageCompleted: Int = 0,
     val stageTotal: Int = 0,
-    val completedStages: List<String> = emptyList()
+    val completedStages: List<String> = emptyList(),
+    val hasWarnings: Boolean = false
 )
 
 // MARK: - Swift-Compatible TXTChapterRule Serialization
@@ -244,6 +257,60 @@ data class NovelReaderBackupPayload(
         }
     }
 
+    /**
+     * Preserves remote categories that were unchecked in a narrowed [scope] backup so shrinking backup scope
+     * never silently erases previously backed-up books, notes, sources, themes, or preferences
+     * (exact port of iOS commit `e7b8d67`).
+     */
+    fun preservingUnselectedCategories(
+        fromRemote: NovelReaderBackupPayload,
+        scope: WebDAVBackupScope
+    ): NovelReaderBackupPayload {
+        val mergedBooks = when {
+            scope.booksAndProgress -> books
+            scope.localBooks && books.isNotEmpty() -> {
+                val localById = books.associateBy { it.id.lowercase() }
+                val combined = fromRemote.books.map { localById[it.id.lowercase()] ?: it }.toMutableList()
+                val existingIds = combined.mapTo(HashSet()) { it.id.lowercase() }
+                for (item in books) {
+                    if (existingIds.add(item.id.lowercase())) combined.add(item)
+                }
+                combined
+            }
+            else -> fromRemote.books
+        }
+
+        val mergedExtended = mergeExtendedPreservingUnselected(
+            localExt = extendedData,
+            remoteExt = fromRemote.extendedData,
+            scope = scope
+        )
+
+        return NovelReaderBackupPayload(
+            schemaVersion = maxOf(schemaVersion, fromRemote.schemaVersion).coerceIn(1, CURRENT_SCHEMA_VERSION),
+            exportedAt = exportedAt,
+            books = mergedBooks,
+            bookSources = if (scope.sourcesAndRules) bookSources else fromRemote.bookSources,
+            replaceRules = if (scope.sourcesAndRules) replaceRules else fromRemote.replaceRules,
+            themes = if (scope.themes) themes else fromRemote.themes,
+            notes = if (scope.notesAndStudy) notes else fromRemote.notes,
+            readingSessions = if (scope.notesAndStudy) readingSessions else fromRemote.readingSessions,
+            pendingTXTRecoveries = if (scope.booksAndProgress) pendingTXTRecoveries else fromRemote.pendingTXTRecoveries,
+            preferences = if (scope.readerPreferences) preferences else fromRemote.preferences,
+            extendedData = mergedExtended
+        )
+    }
+
+    /**
+     * Deterministic content hash (ignoring `exportedAt`) matching iOS `06d5e91` `normalizedPayloadHash`
+     * so incremental backups skip re-uploading unchanged snapshots.
+     */
+    fun normalizedContentHash(): String {
+        val normalized = copy(exportedAt = "1970-01-01T00:00:00Z")
+        val json = WebDAVBackupJson.encodeToString(serializer(), normalized)
+        return LocalBackupCrypto.sha256Hex(json.toByteArray(Charsets.UTF_8))
+    }
+
     companion object {
         const val CURRENT_SCHEMA_VERSION = 4
 
@@ -251,6 +318,49 @@ data class NovelReaderBackupPayload(
             val payload = WebDAVBackupJson.decodeFromString(serializer(), rawJson)
             payload.validateVersion()
             return payload
+        }
+
+        private fun mergeExtendedPreservingUnselected(
+            localExt: ExtendedUserBackupDto?,
+            remoteExt: ExtendedUserBackupDto?,
+            scope: WebDAVBackupScope
+        ): ExtendedUserBackupDto? {
+            if (remoteExt == null) return localExt
+            val local = localExt ?: ExtendedUserBackupDto()
+            return ExtendedUserBackupDto(
+                readerSettings = if (scope.readerPreferences) local.readerSettings else remoteExt.readerSettings,
+                contextualTypesetting = if (scope.readerPreferences) local.contextualTypesetting else remoteExt.contextualTypesetting,
+                webNovelSmartFormat = if (scope.readerPreferences) local.webNovelSmartFormat else remoteExt.webNovelSmartFormat,
+                highlightRules = if (scope.sourcesAndRules) local.highlightRules else remoteExt.highlightRules,
+                bookDetailTemplates = if (scope.customTemplates) local.bookDetailTemplates else remoteExt.bookDetailTemplates,
+                monthlyReportTemplates = if (scope.customTemplates) local.monthlyReportTemplates else remoteExt.monthlyReportTemplates,
+                monthlyReportPreferences = if (scope.customTemplates) local.monthlyReportPreferences else remoteExt.monthlyReportPreferences,
+                sourceSubscriptions = if (scope.sourcesAndRules) local.sourceSubscriptions else remoteExt.sourceSubscriptions,
+                tasteProfile = if (scope.sourcesAndRules) local.tasteProfile else remoteExt.tasteProfile,
+                bookCollections = if (scope.booksAndProgress) local.bookCollections else remoteExt.bookCollections,
+                crossMediaLinks = if (scope.booksAndProgress) local.crossMediaLinks else remoteExt.crossMediaLinks,
+                privateBookIDs = if (scope.booksAndProgress) local.privateBookIDs else remoteExt.privateBookIDs,
+                vocabularyEntries = if (scope.notesAndStudy) local.vocabularyEntries else remoteExt.vocabularyEntries,
+                characterEntries = if (scope.notesAndStudy) local.characterEntries else remoteExt.characterEntries,
+                foreshadowingClues = if (scope.notesAndStudy) local.foreshadowingClues else remoteExt.foreshadowingClues,
+                worldbuildingEntries = if (scope.notesAndStudy) local.worldbuildingEntries else remoteExt.worldbuildingEntries,
+                chapterStudyNotesData = if (scope.notesAndStudy) local.chapterStudyNotesData else remoteExt.chapterStudyNotesData,
+                chapterDwellHeatData = if (scope.notesAndStudy) local.chapterDwellHeatData else remoteExt.chapterDwellHeatData,
+                bookReviewMeta = if (scope.notesAndStudy) local.bookReviewMeta else remoteExt.bookReviewMeta,
+                sceneAutomation = if (scope.readerPreferences) local.sceneAutomation else remoteExt.sceneAutomation,
+                themeAutoRulesEnabled = if (scope.themes) local.themeAutoRulesEnabled else remoteExt.themeAutoRulesEnabled,
+                themeAutoRules = if (scope.themes) local.themeAutoRules else remoteExt.themeAutoRules,
+                characters = if (scope.notesAndStudy) local.characters else remoteExt.characters,
+                foreshadowing = if (scope.notesAndStudy) local.foreshadowing else remoteExt.foreshadowing,
+                worldbuilding = if (scope.notesAndStudy) local.worldbuilding else remoteExt.worldbuilding,
+                collections = if (scope.booksAndProgress) local.collections else remoteExt.collections,
+                fattenGoals = if (scope.booksAndProgress) local.fattenGoals else remoteExt.fattenGoals,
+                ttsPronunciationRules = if (scope.readerPreferences) local.ttsPronunciationRules else remoteExt.ttsPronunciationRules,
+                ambientSoundPreset = if (scope.readerPreferences) local.ambientSoundPreset else remoteExt.ambientSoundPreset,
+                themeHubSources = if (scope.themes) local.themeHubSources else remoteExt.themeHubSources,
+                ttsExtended = if (scope.readerPreferences) local.ttsExtended else remoteExt.ttsExtended,
+                themeStoreSources = if (scope.themes) local.themeStoreSources else remoteExt.themeStoreSources
+            )
         }
     }
 }
@@ -631,6 +741,42 @@ data class BookCollectionBackupDto(
 )
 
 @Serializable
+data class TtsPronunciationRuleBackupDto(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val pattern: String,
+    val replacement: String,
+    val isRegex: Boolean = false,
+    val isEnabled: Boolean = true,
+    val bookId: String? = null,
+    val note: String = ""
+)
+
+@Serializable
+data class ThemeHubSourceBackupDto(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val name: String,
+    val baseUrl: String,
+    val isEnabled: Boolean = true,
+    val inviteCodeRequired: Boolean = false
+)
+
+@Serializable
+data class TtsExtendedBackupDto(
+    val multiCharacterEnabled: Boolean = false,
+    val emotionModulationEnabled: Boolean = false,
+    val bookCastMap: Map<String, Map<String, String>> = emptyMap(),
+    val skipAuthorNotesEnabled: Boolean = false,
+    val sceneAmbienceAutoEnabled: Boolean = false,
+    val pronunciation: JsonElement? = null
+)
+
+@Serializable
+data class ThemeStoreSourcesBackupDto(
+    val customSources: List<ThemeHubSourceBackupDto> = emptyList(),
+    val activeSourceID: String = ""
+)
+
+@Serializable
 data class ExtendedUserBackupDto(
     val readerSettings: ReaderSettingsBackupDto? = null,
     val contextualTypesetting: ContextualTypesettingBackupDto? = null,
@@ -659,7 +805,13 @@ data class ExtendedUserBackupDto(
     val foreshadowing: List<ForeshadowingBackupDto>? = null,
     val worldbuilding: List<WorldbuildingBackupDto>? = null,
     val collections: List<BookCollectionBackupDto>? = null,
-    val fattenGoals: Map<String, Int>? = null
+    val fattenGoals: Map<String, Int>? = null,
+    /** v0.3.21 optional TTS pronunciation, ambient sound preset & ThemeHub source fields (iOS commit `2d3d16c`). */
+    val ttsPronunciationRules: List<TtsPronunciationRuleBackupDto>? = null,
+    val ambientSoundPreset: String? = null,
+    val themeHubSources: List<ThemeHubSourceBackupDto>? = null,
+    val ttsExtended: TtsExtendedBackupDto? = null,
+    val themeStoreSources: ThemeStoreSourcesBackupDto? = null
 )
 
 data class WebDAVRestoreSummary(

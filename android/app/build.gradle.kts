@@ -14,8 +14,8 @@ android {
         applicationId = "com.novelreader.app"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.3.9"
+        versionCode = 21
+        versionName = "0.3.21"
     }
 
     signingConfigs {

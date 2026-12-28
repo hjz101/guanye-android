@@ -7,8 +7,14 @@ import com.novelreader.app.core.model.BookCollectionEntity
 import com.novelreader.app.core.model.CharacterEntity
 import com.novelreader.app.core.model.ForeshadowingEntity
 import com.novelreader.app.core.model.GuanyeDatabase
+import com.novelreader.app.core.model.TtsPronunciationRuleEntity
 import com.novelreader.app.core.model.VocabularyEntity
 import com.novelreader.app.core.model.WorldbuildingEntryEntity
+import com.novelreader.app.core.providers.GuanyeCloudSpaceService
+import com.novelreader.app.core.providers.GuanyeCloudSyncStatus
+import com.novelreader.app.core.sync.BackgroundBackupChannel
+import com.novelreader.app.core.sync.BackgroundBackupCoordinator
+import com.novelreader.app.core.sync.BackupSyncMode
 import com.novelreader.app.core.sync.BookCollectionBackupDto
 import com.novelreader.app.core.sync.CharacterBackupDto
 import com.novelreader.app.core.sync.CredentialAccount
@@ -20,6 +26,7 @@ import com.novelreader.app.core.sync.NovelReaderBackupPayload
 import com.novelreader.app.core.sync.SyncConflictCenter
 import com.novelreader.app.core.sync.SyncConflictReport
 import com.novelreader.app.core.sync.SyncConflictResolution
+import com.novelreader.app.core.sync.TtsPronunciationRuleBackupDto
 import com.novelreader.app.core.sync.VocabularyEntryBackupDto
 import com.novelreader.app.core.sync.WorldbuildingBackupDto
 import com.novelreader.app.core.sync.WebDAVBackupScope
@@ -131,6 +138,7 @@ class AppSyncCoordinator(
         val foreshadowing = database.foreshadowingDao().getAll()
         val worldbuilding = database.worldbuildingDao().getAll()
         val collections = database.bookCollectionDao().getAll()
+        val pronunciationRules = database.ttsPronunciationDao().getAll()
         val themeState = themeStudioStateHolder.uiState.value
         LocalSyncSnapshot(
             books = books,
@@ -202,6 +210,17 @@ class AppSyncCoordinator(
                     bookIds = col.bookIds,
                     sortOrder = col.sortOrder,
                     createdAt = Instant.ofEpochMilli(col.createdAt).toString()
+                )
+            },
+            ttsPronunciationRules = pronunciationRules.map { rule ->
+                TtsPronunciationRuleBackupDto(
+                    id = rule.id,
+                    pattern = rule.source,
+                    replacement = rule.spoken,
+                    isRegex = false,
+                    isEnabled = rule.isEnabled,
+                    bookId = rule.bookId,
+                    note = rule.note
                 )
             }
         )
@@ -297,6 +316,20 @@ class AppSyncCoordinator(
                             sortOrder = col.sortOrder,
                             createdAt = runCatching { Instant.parse(col.createdAt).toEpochMilli() }
                                 .getOrDefault(System.currentTimeMillis())
+                        )
+                    }
+                )
+            }
+            if (state.ttsPronunciationRules.isNotEmpty()) {
+                database.ttsPronunciationDao().upsertAll(
+                    state.ttsPronunciationRules.map { dto ->
+                        TtsPronunciationRuleEntity(
+                            id = dto.id,
+                            source = dto.pattern,
+                            spoken = dto.replacement,
+                            bookId = dto.bookId,
+                            isEnabled = dto.isEnabled,
+                            note = dto.note
                         )
                     }
                 )
@@ -457,6 +490,72 @@ class AppSyncCoordinator(
         val merged = WebDAVSyncMerger.mergeRestore(localState = local, remote = payload)
         persistMergedState(merged.state)
         "时光机快照恢复成功：书籍 ${merged.state.books.size} 本，书源 ${merged.state.bookSources.size} 个"
+    }
+
+    suspend fun buildCloudBackupJson(
+        scope: WebDAVBackupScope = WebDAVBackupScope.ALL
+    ): String = withContext(Dispatchers.IO) {
+        val snapshot = snapshotLocalState()
+        val prepared = WebDAVSyncMerger.prepareUploadPayload(
+            localState = snapshot,
+            scope = scope,
+            mode = BackupSyncMode.INCREMENTAL_LOCAL_WINS
+        )
+        backupJson.encodeToString(prepared.payload)
+    }
+
+    suspend fun mergeCloudBackupJson(rawJson: String): String = withContext(Dispatchers.IO) {
+        val payload = backupJson.decodeFromString(NovelReaderBackupPayload.serializer(), rawJson)
+        val local = snapshotLocalState()
+        val merged = WebDAVSyncMerger.mergeRestore(localState = local, remote = payload)
+        persistMergedState(merged.state)
+        "云空间恢复合并完成：书籍 ${merged.state.books.size} 本，书源 ${merged.state.bookSources.size} 个，笔记 ${merged.state.notes.size} 条"
+    }
+
+    fun launchBackgroundCloudUpload(
+        coordinator: BackgroundBackupCoordinator,
+        cloudService: GuanyeCloudSpaceService,
+        inviteCode: String,
+        knownRemoteStatus: GuanyeCloudSyncStatus? = null,
+        onCompleted: (Result<String>) -> Unit = {}
+    ): Boolean = coordinator.launchBackup(
+        channel = BackgroundBackupChannel.CLOUD_SPACE,
+        actionLabel = "观页云空间增量上传",
+        initialDetail = "正在打包本地阅读快照…"
+    ) { reportProgress ->
+        runCatching {
+            reportProgress(0.25, "正在构建 Schema v4 增量快照…")
+            val payloadJson = buildCloudBackupJson()
+            reportProgress(0.60, "正在上传至观页云空间…")
+            val deviceName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifBlank { "观页 Android" }
+            val res = cloudService.uploadSnapshotJson(
+                snapshotJson = payloadJson,
+                deviceName = deviceName,
+                inviteCode = inviteCode.trim().takeIf { it.isNotEmpty() },
+                knownRemoteStatus = knownRemoteStatus
+            )
+            reportProgress(1.0, res.message)
+            res.message
+        }.also(onCompleted).getOrThrow()
+    }
+
+    fun launchBackgroundCloudDownloadMerge(
+        coordinator: BackgroundBackupCoordinator,
+        cloudService: GuanyeCloudSpaceService,
+        onCompleted: (Result<String>) -> Unit = {}
+    ): Boolean = coordinator.launchBackup(
+        channel = BackgroundBackupChannel.CLOUD_SPACE,
+        actionLabel = "观页云空间恢复合并",
+        initialDetail = "正在拉取云端最新快照…"
+    ) { reportProgress ->
+        runCatching {
+            reportProgress(0.35, "正在下载云空间备份 JSON…")
+            val raw = cloudService.downloadSnapshotJson()
+            reportProgress(0.75, "正在与本机按时间戳智能合并…")
+            val summary = mergeCloudBackupJson(raw)
+            reportProgress(1.0, summary)
+            summary
+        }.also(onCompleted).getOrThrow()
     }
 
     private fun toCoreScope(uiState: WebDAVSettingsUiState): WebDAVBackupScope = WebDAVBackupScope(

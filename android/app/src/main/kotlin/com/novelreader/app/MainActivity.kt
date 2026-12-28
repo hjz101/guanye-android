@@ -1,5 +1,8 @@
 package com.novelreader.app
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -15,10 +18,16 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -26,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +67,9 @@ import com.novelreader.app.core.model.BookshelfHealthChecker
 import com.novelreader.app.core.model.BookshelfHealthIssueKind
 import com.novelreader.app.core.model.ChapterEntity
 import com.novelreader.app.core.model.ChapterMeta
+import com.novelreader.app.core.model.CharacterEntity
+import com.novelreader.app.core.model.ForeshadowingEntity
+import com.novelreader.app.core.model.WorldbuildingEntryEntity
 import com.novelreader.app.core.providers.AiChapterContextSlice
 import com.novelreader.app.core.providers.AiChatMessage
 import com.novelreader.app.core.providers.AiChatRole
@@ -64,11 +77,20 @@ import com.novelreader.app.core.providers.AiReadingContext
 import com.novelreader.app.core.providers.AiStreamEvent
 import com.novelreader.app.core.providers.BilingualTargetLanguage
 import com.novelreader.app.core.providers.BookDescriptor
+import com.novelreader.app.core.providers.BooklistPlazaSort as CoreBooklistPlazaSort
+import com.novelreader.app.core.providers.CommunityBooklistItem
 import com.novelreader.app.core.providers.CustomAPIConfig
 import com.novelreader.app.core.providers.CustomAPIProvider
 import com.novelreader.app.core.providers.DebugTraceStep
 import com.novelreader.app.core.providers.DiagnosticLogCategory
 import com.novelreader.app.core.providers.DiagnosticLogLevel
+import com.novelreader.app.core.providers.GlobalKnowledgeBrainService
+import com.novelreader.app.core.providers.GuanyeCloudSyncStatus
+import com.novelreader.app.core.providers.KnowledgeBrainBookInput
+import com.novelreader.app.core.providers.KnowledgeBrainCharacterInput
+import com.novelreader.app.core.providers.KnowledgeBrainClueInput
+import com.novelreader.app.core.providers.KnowledgeBrainCodexInput
+import com.novelreader.app.core.providers.KnowledgeBrainNoteInput
 import com.novelreader.app.core.providers.LegadoBookSource
 import com.novelreader.app.core.providers.LocalLibraryBookSearchSource
 import com.novelreader.app.core.providers.LocalLibrarySearchService
@@ -85,6 +107,8 @@ import com.novelreader.app.core.providers.SilentSourceFailoverEngine
 import com.novelreader.app.core.reader.media.ShortDramaEpisode
 import com.novelreader.app.core.reader.media.ShortDramaPlaybackController
 import com.novelreader.app.core.reader.tts.TtsEngineKind
+import com.novelreader.app.core.sync.BackgroundBackupBannerState
+import com.novelreader.app.core.sync.BackgroundBackupChannel
 import com.novelreader.app.core.sync.NotesAndVocabularyExporter
 import com.novelreader.app.core.sync.ObsidianExportOptions
 import com.novelreader.app.core.sync.ReadingWidgetSnapshot
@@ -94,13 +118,17 @@ import com.novelreader.app.core.theme.JournalWidgetDefinition
 import com.novelreader.app.core.theme.LocalAppSkinPalette
 import com.novelreader.app.core.theme.ProvideAppSkinPalette
 import com.novelreader.app.core.theme.ThemeColorUtils
+import com.novelreader.app.core.theme.ThemeStoreCatalogItem
+import com.novelreader.app.core.theme.ThemeStoreResourceKind
 import com.novelreader.app.core.uiglass.AdaptiveGlassNavigationScaffold
 import com.novelreader.app.core.uiglass.DockVisibilityStore
 import com.novelreader.app.core.uiglass.GroupedStudyCanvas
+import com.novelreader.app.core.uiglass.LiquidGlassCapsuleButton
 import com.novelreader.app.core.uiglass.LiquidGlassProminentButton
 import com.novelreader.app.core.uiglass.LocalDockOwnerTab
 import com.novelreader.app.core.uiglass.LocalDockVisibilityStore
 import com.novelreader.app.core.uiglass.RootTab
+import com.novelreader.app.core.uiglass.liquidGlassSurface
 import com.novelreader.app.feature.bookshelf.BookCollectionUi
 import com.novelreader.app.feature.bookshelf.BookCollectionUiState
 import com.novelreader.app.feature.bookshelf.BookshelfHealthIssueUi
@@ -114,11 +142,20 @@ import com.novelreader.app.feature.bookshelf.OfflineDownloadCenterUiState
 import com.novelreader.app.feature.bookshelf.OfflineDownloadTaskStatus
 import com.novelreader.app.feature.bookshelf.OfflineDownloadTaskUi
 import com.novelreader.app.feature.discover.AggregatedSearchStateHolder
+import com.novelreader.app.feature.discover.AiCompanionHubScreen
+import com.novelreader.app.feature.discover.ArchivedBookAiCardUi
 import com.novelreader.app.feature.discover.BookDetailScreen
+import com.novelreader.app.feature.discover.BooklistPlazaSort
+import com.novelreader.app.feature.discover.ButlerCatchupBriefUi
+import com.novelreader.app.feature.discover.CommunityBooklistBookUi
+import com.novelreader.app.feature.discover.CommunityBooklistUi
+import com.novelreader.app.feature.discover.DailyMemoryEchoUi
 import com.novelreader.app.feature.discover.DiscoverScreen
 import com.novelreader.app.feature.discover.DiscoverSourceSummary
+import com.novelreader.app.feature.discover.GlobalKnowledgeBrainHitUi
 import com.novelreader.app.feature.discover.LocalLibraryHitUi
 import com.novelreader.app.feature.discover.LocalLibrarySearchStateHolder
+import com.novelreader.app.feature.discover.PlotMindMapNodeUi
 import com.novelreader.app.feature.discover.SearchOverlayMode
 import com.novelreader.app.feature.discover.SearchOverlayScreen
 import com.novelreader.app.feature.journal.DailyQuote
@@ -136,7 +173,9 @@ import com.novelreader.app.feature.reader.ReaderController
 import com.novelreader.app.feature.reader.ReaderScreen
 import com.novelreader.app.feature.reader.ShortDramaPlayerScreen
 import com.novelreader.app.feature.settings.AiSourceDiagnosticUiReport
+import com.novelreader.app.feature.settings.BackgroundBackupBannerUi
 import com.novelreader.app.feature.settings.BookSourceHealthStatus
+import com.novelreader.app.feature.settings.CloudSnapshotSummaryUi
 import com.novelreader.app.feature.settings.DiagnosticLogCategoryUi
 import com.novelreader.app.feature.settings.DiagnosticLogEntryUi
 import com.novelreader.app.feature.settings.DiagnosticLogLevelUi
@@ -144,6 +183,9 @@ import com.novelreader.app.feature.settings.RuleDebugStage
 import com.novelreader.app.feature.settings.RuleDebugStepStatus
 import com.novelreader.app.feature.settings.RuleDebugStepUi
 import com.novelreader.app.feature.settings.SettingsScreen
+import com.novelreader.app.feature.settings.ThemeStoreCategoryFilter
+import com.novelreader.app.feature.settings.ThemeStoreHubUserUi
+import com.novelreader.app.feature.settings.ThemeStoreItemUi
 import com.novelreader.app.feature.settings.TtsEngineOption
 import com.novelreader.app.widget.DailyQuoteGlanceWidget
 import com.novelreader.app.widget.RecentReadingGlanceWidget
@@ -295,6 +337,90 @@ private fun GuanyeRootScreen(
     onActiveReaderControllerChanged: (ReaderController?) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val themeState by app.themeStudioStateHolder.uiState.collectAsState()
+    val systemIsDark = isSystemInDarkTheme()
+    val palette = remember(themeState, systemIsDark) {
+        themeState.resolvePalette(systemIsDark = systemIsDark)
+    }
+    val dbStartupError by app.databaseStartupError.collectAsState()
+    val dbEpoch by app.databaseEpoch.collectAsState()
+
+    if (dbStartupError != null) {
+        var rescueStatus by remember { mutableStateOf<String?>(null) }
+        val exportRawDbLauncher = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+        ) { uri ->
+            if (uri != null) {
+                scope.launch(Dispatchers.IO) {
+                    val msg = runCatching {
+                        val dbFile = app.rawDatabaseFile()
+                        if (!dbFile.isFile) throw IllegalStateException("未找到本地数据库文件")
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            dbFile.inputStream().use { input -> input.copyTo(out) }
+                        } ?: throw IllegalStateException("无法写入目标路径")
+                        "已导出故障数据库原文件（${dbFile.length() / 1024} KB）"
+                    }.getOrElse { err ->
+                        "导出失败：${err.message ?: err.javaClass.simpleName}"
+                    }
+                    withContext(Dispatchers.Main) {
+                        rescueStatus = msg
+                    }
+                }
+            }
+        }
+        ProvideAppSkinPalette(palette = palette) {
+            DatabaseStartupRescueScreen(
+                errorSummary = dbStartupError.orEmpty(),
+                statusMessage = rescueStatus,
+                onExportCorruptDatabase = {
+                    exportRawDbLauncher.launch("guanye_reader_rescue.db")
+                },
+                onRetryOpenDatabase = {
+                    scope.launch(Dispatchers.IO) {
+                        val ok = app.retryOpenDatabase()
+                        withContext(Dispatchers.Main) {
+                            rescueStatus = if (ok) "数据库重新打开成功" else "重试仍失败，建议先导出备份再重置"
+                        }
+                    }
+                },
+                onResetAndRebuildDatabase = {
+                    scope.launch(Dispatchers.IO) {
+                        val msg = app.backupAndResetDatabase()
+                        withContext(Dispatchers.Main) {
+                            rescueStatus = msg
+                        }
+                    }
+                }
+            )
+        }
+        return
+    }
+
+    key(dbEpoch) {
+        GuanyeMainContent(
+            activity = activity,
+            app = app,
+            pendingDeepLink = pendingDeepLink,
+            onConsumeDeepLink = onConsumeDeepLink,
+            pendingIncomingUri = pendingIncomingUri,
+            onConsumeIncomingUri = onConsumeIncomingUri,
+            onActiveReaderControllerChanged = onActiveReaderControllerChanged
+        )
+    }
+}
+
+@Composable
+private fun GuanyeMainContent(
+    activity: FragmentActivity,
+    app: GuanyeApp,
+    pendingDeepLink: GuanyeDeepLink?,
+    onConsumeDeepLink: () -> Unit,
+    pendingIncomingUri: Uri?,
+    onConsumeIncomingUri: () -> Unit,
+    onActiveReaderControllerChanged: (ReaderController?) -> Unit
+) {
+    val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
 
@@ -305,6 +431,7 @@ private fun GuanyeRootScreen(
     }
 
     val lockState by app.appLockController.state.collectAsState()
+    val backupState by app.backgroundBackupCoordinator.state.collectAsState()
     val books by app.database.bookDao().observeBookshelf().collectAsState(initial = emptyList())
     val bookSources by app.database.bookSourceDao().observeAll().collectAsState(initial = emptyList())
     val readingSessions by app.database.readingSessionDao().observeAll().collectAsState(initial = emptyList())
@@ -583,6 +710,233 @@ private fun GuanyeRootScreen(
     val aggregatedSearchState by aggregatedSearchHolder.uiState.collectAsState()
     val localSearchHolder = remember { LocalLibrarySearchStateHolder() }
     val localSearchState by localSearchHolder.uiState.collectAsState()
+
+    // v0.3.21 AI Companion Hub archives & BM25 Knowledge Brain state
+    var allCharacters by remember { mutableStateOf<List<CharacterEntity>>(emptyList()) }
+    var allForeshadowings by remember { mutableStateOf<List<ForeshadowingEntity>>(emptyList()) }
+    var allWorldbuilding by remember { mutableStateOf<List<WorldbuildingEntryEntity>>(emptyList()) }
+    var brainHits by remember { mutableStateOf<List<GlobalKnowledgeBrainHitUi>>(emptyList()) }
+
+    LaunchedEffect(books.size, allNotes.size, selectedTab) {
+        if (selectedTab == RootTab.AI_COMPANION || allCharacters.isEmpty()) {
+            withContext(Dispatchers.IO) {
+                val chars = runCatching { app.database.characterDao().getAll() }.getOrDefault(emptyList())
+                val clues = runCatching { app.database.foreshadowingDao().getAll() }.getOrDefault(emptyList())
+                val codex = runCatching { app.database.worldbuildingDao().getAll() }.getOrDefault(emptyList())
+                withContext(Dispatchers.Main) {
+                    allCharacters = chars
+                    allForeshadowings = clues
+                    allWorldbuilding = codex
+                }
+            }
+        }
+    }
+
+    val aiHubArchivedBooks = remember(books, allCharacters, allForeshadowings, allWorldbuilding) {
+        val charsByBook = allCharacters.groupBy { it.bookId }
+        val cluesByBook = allForeshadowings.groupBy { it.bookId }
+        val codexByBook = allWorldbuilding.groupBy { it.bookId }
+        books.mapNotNull { b ->
+            val charCount = charsByBook[b.id]?.size ?: 0
+            val clueCount = cluesByBook[b.id]?.size ?: 0
+            val codexCount = codexByBook[b.id]?.size ?: 0
+            if (charCount + clueCount + codexCount == 0) return@mapNotNull null
+            ArchivedBookAiCardUi(
+                bookId = b.id,
+                bookTitle = b.title,
+                author = b.author.ifBlank { "未知作者" },
+                characterCount = charCount,
+                clueCount = clueCount,
+                codexCount = codexCount,
+                currentChapterIndex = b.currentChapterIndex,
+                pendingChapterCount = b.unreadChapterCount
+            )
+        }
+    }
+
+    val aiHubCatchupBriefs = remember(books) {
+        books.filter { it.unreadChapterCount > 0 }.take(5).map { b ->
+            ButlerCatchupBriefUi(
+                bookId = b.id,
+                bookTitle = b.title,
+                badgeText = "+${b.unreadChapterCount} 章",
+                recapLine = "上次读至第 ${b.currentChapterIndex + 1} 章，点击继续阅读并快速回顾前情"
+            )
+        }
+    }
+
+    val aiHubDailyEcho = remember(allNotes, books) {
+        val note = allNotes.firstOrNull() ?: return@remember null
+        val bookTitle = books.firstOrNull { it.id == note.bookId }?.title ?: "阅读笔记"
+        DailyMemoryEchoUi(
+            bookId = note.bookId,
+            bookTitle = bookTitle,
+            chapterTitle = note.chapterTitle.ifBlank { "第 ${note.chapterIndex + 1} 章" },
+            excerpt = note.paragraphExcerpt,
+            note = note.content
+        )
+    }
+
+    val aiHubMindMapNodes = remember(allForeshadowings, allWorldbuilding) {
+        val clueNodes = allForeshadowings.map { f ->
+            PlotMindMapNodeUi(
+                id = "clue-${f.id}",
+                bookId = f.bookId,
+                title = f.title,
+                summary = f.clueExcerpt.ifBlank { f.resolutionNote },
+                chapterIndex = f.plantedChapterIndex,
+                chapterRangeLabel = "第 ${f.plantedChapterIndex + 1} 章",
+                categoryLabel = if (f.statusRaw == "resolved") "已回收伏笔" else "伏笔"
+            )
+        }
+        val codexNodes = allWorldbuilding.map { w ->
+            PlotMindMapNodeUi(
+                id = "codex-${w.id}",
+                bookId = w.bookId,
+                title = w.name,
+                summary = w.summary,
+                chapterIndex = w.firstChapterIndex,
+                chapterRangeLabel = "第 ${w.firstChapterIndex + 1} 章",
+                categoryLabel = w.categoryRaw.ifBlank { "设定" }
+            )
+        }
+        (clueNodes + codexNodes).sortedBy { it.chapterIndex }
+    }
+
+    // v0.3.21 Booklist Plaza state
+    var booklistPlazaItems by remember { mutableStateOf<List<CommunityBooklistUi>>(emptyList()) }
+    var isLoadingBooklistPlaza by remember { mutableStateOf(false) }
+    var booklistPlazaError by remember { mutableStateOf<String?>(null) }
+
+    // v0.3.21 Online Theme Store & Guanye Cloud Space state
+    var themeStoreRawById by remember { mutableStateOf<Map<String, ThemeStoreCatalogItem>>(emptyMap()) }
+    var themeStoreItems by remember { mutableStateOf<List<ThemeStoreItemUi>>(emptyList()) }
+    var hubUser by remember { mutableStateOf<ThemeStoreHubUserUi?>(null) }
+    var isThemeStoreRefreshing by remember { mutableStateOf(false) }
+    var themeStoreError by remember { mutableStateOf<String?>(null) }
+    var cloudStatus by remember { mutableStateOf<GuanyeCloudSyncStatus?>(null) }
+    var cloudStatusBanner by remember { mutableStateOf<String?>(null) }
+    var cloudErrorMessage by remember { mutableStateOf<String?>(null) }
+
+    val themeStoreInstalledVersions = remember(themeState.customPacks) {
+        themeState.customPacks.mapNotNull { pack ->
+            val remote = pack.remoteSource ?: return@mapNotNull null
+            remote.remoteId to remote.installedRevision
+        }.toMap()
+    }
+
+    val cloudSnapshotUi = remember(cloudStatus) {
+        val status = cloudStatus
+        val summary = status?.summary
+        val sizeKb = (status?.payloadBytes ?: 0) / 1024
+        CloudSnapshotSummaryUi(
+            hasSnapshot = status?.hasSnapshot == true,
+            booksCount = summary?.booksCount ?: 0,
+            notesCount = summary?.notesCount ?: 0,
+            sourcesCount = summary?.sourcesCount ?: 0,
+            aiArchivesCount = summary?.aiArchivesCount ?: 0,
+            deviceName = status?.deviceName?.ifBlank { "观页 Android" } ?: "观页 Android",
+            payloadSizeLabel = if (sizeKb > 0) "${sizeKb} KB" else ""
+        )
+    }
+
+    val backgroundBackupBannerUi = remember(backupState) {
+        BackgroundBackupBannerUi(
+            isRunning = backupState.isAnyBackupRunning,
+            channelLabel = backupState.primaryChannel?.displayName ?: "观页云空间",
+            progress = (backupState.progressFraction ?: 0.0).toFloat().coerceIn(0f, 1f),
+            statusText = backupState.statusDetail
+        )
+    }
+
+    fun refreshThemeStoreCatalog() {
+        scope.launch {
+            isThemeStoreRefreshing = true
+            themeStoreError = null
+            runCatching {
+                val payload = app.themeStoreClient.fetchCatalog()
+                val currentUser = app.themeStoreClient.fetchCurrentUser()
+                payload to currentUser
+            }.onSuccess { (payload, user) ->
+                themeStoreRawById = payload.themes.associateBy { it.id }
+                themeStoreItems = payload.themes.map { item ->
+                    ThemeStoreItemUi(
+                        id = item.id,
+                        name = item.name,
+                        tagline = item.tagline,
+                        author = item.author.ifBlank { "创作者" },
+                        category = when (item.resolvedKind) {
+                            ThemeStoreResourceKind.THEME -> ThemeStoreCategoryFilter.THEME
+                            ThemeStoreResourceKind.BUBBLE -> ThemeStoreCategoryFilter.BUBBLE
+                            ThemeStoreResourceKind.WIDGET -> ThemeStoreCategoryFilter.WIDGET
+                            ThemeStoreResourceKind.BOOK_DETAIL -> ThemeStoreCategoryFilter.BOOK_DETAIL
+                        },
+                        version = item.revision,
+                        downloads = item.downloads,
+                        likesCount = item.likesCount ?: 0,
+                        likedByMe = item.likedByMe ?: false,
+                        tags = item.tags,
+                        downloadUrl = item.downloadUrl,
+                        updatedAtEpochMs = runCatching { Instant.parse(item.updatedAt).toEpochMilli() }.getOrDefault(0L)
+                    )
+                }
+                if (user != null) {
+                    hubUser = ThemeStoreHubUserUi(
+                        email = user.email.orEmpty(),
+                        displayName = user.displayName
+                    )
+                }
+                isThemeStoreRefreshing = false
+            }.onFailure { err ->
+                themeStoreError = err.message ?: "主题商店加载失败"
+                isThemeStoreRefreshing = false
+            }
+        }
+    }
+
+    fun refreshCloudStatus() {
+        scope.launch {
+            runCatching { app.cloudSpaceService.fetchStatus() }
+                .onSuccess { status ->
+                    cloudStatus = status
+                    cloudErrorMessage = null
+                }
+                .onFailure { err ->
+                    cloudErrorMessage = err.message
+                }
+        }
+    }
+
+    fun importLegadoSourcesFromUrl(url: String) {
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val req = Request.Builder().url(url).get().build()
+                val raw = OkHttpClient().newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+                    resp.body?.string().orEmpty()
+                }
+                val decoded = LegadoBookSource.decodeSources(raw)
+                val now = System.currentTimeMillis()
+                app.database.bookSourceDao().upsertAll(
+                    decoded.map { src ->
+                        BookSourceEntity(
+                            sourceURL = src.bookSourceUrl,
+                            name = src.bookSourceName,
+                            groupName = src.bookSourceGroup.orEmpty(),
+                            enabled = src.enabled,
+                            rawJSON = raw,
+                            updatedAt = now
+                        )
+                    }
+                )
+                decoded.size
+            }.onSuccess { count ->
+                app.diagnosticLogStore.info(DiagnosticLogCategory.PROVIDER, "书源 URL 导入成功：共 $count 条（$url）")
+            }.onFailure { err ->
+                app.diagnosticLogStore.error(DiagnosticLogCategory.PROVIDER, "书源 URL 导入失败：${err.message}")
+            }
+        }
+    }
 
     SideEffect {
         val window = activity.window
@@ -987,6 +1341,17 @@ private fun GuanyeRootScreen(
                 closeMediaSession()
                 selectTab(RootTab.JOURNAL)
             }
+            GuanyeDeepLink.AiCompanion -> {
+                closeMediaSession()
+                selectTab(RootTab.AI_COMPANION)
+            }
+            is GuanyeDeepLink.LegadoImportBookSource -> {
+                closeMediaSession()
+                selectTab(RootTab.SETTINGS)
+                link.srcUrl?.let { src ->
+                    importLegadoSourcesFromUrl(src)
+                }
+            }
             is GuanyeDeepLink.OpenBook -> {
                 val target = link.bookId?.let { id -> books.firstOrNull { it.id == id } }
                     ?: books.maxByOrNull { it.lastReadAt }
@@ -1076,6 +1441,8 @@ private fun GuanyeRootScreen(
                                         arrayOf(
                                             "text/plain",
                                             "application/epub+zip",
+                                            "application/x-mobipocket-ebook",
+                                            "application/vnd.amazon.ebook",
                                             "application/pdf",
                                             "application/zip",
                                             "audio/*",
@@ -1142,6 +1509,24 @@ private fun GuanyeRootScreen(
                                         }
                                     }
                                 },
+                                onConvertTxtToEpub = { book ->
+                                    scope.launch {
+                                        runCatching {
+                                            app.localBookImporter.convertTxtBookToEpub(book, replaceRules)
+                                        }.onSuccess { epubBook ->
+                                            app.diagnosticLogStore.info(
+                                                DiagnosticLogCategory.READER,
+                                                "TXT 净化转 EPUB 成功：《${epubBook.title}》"
+                                            )
+                                        }.onFailure { err ->
+                                            app.diagnosticLogStore.error(
+                                                DiagnosticLogCategory.READER,
+                                                "TXT 转 EPUB 失败：${err.message}"
+                                            )
+                                        }
+                                    }
+                                },
+                                onOpenTxtRepair = { book -> openBookByMediaType(book) },
                                 radarState = radarUiState,
                                 onStartRadar = ::startUpdateRadar,
                                 onCancelRadar = { app.updateRadarService.cancel() },
@@ -1261,6 +1646,212 @@ private fun GuanyeRootScreen(
                                     loadBookDetailToc(result, alternates)
                                 },
                                 onManageSources = {
+                                    selectTab(RootTab.SETTINGS)
+                                },
+                                booklistPlazaItems = booklistPlazaItems,
+                                isLoadingBooklistPlaza = isLoadingBooklistPlaza,
+                                booklistPlazaError = booklistPlazaError,
+                                onRefreshBooklistPlaza = { sort, query ->
+                                    scope.launch {
+                                        isLoadingBooklistPlaza = true
+                                        booklistPlazaError = null
+                                        val coreSort = when (sort) {
+                                            BooklistPlazaSort.LATEST -> CoreBooklistPlazaSort.LATEST
+                                            BooklistPlazaSort.LIKES -> CoreBooklistPlazaSort.LIKED
+                                            BooklistPlazaSort.IMPORTS -> CoreBooklistPlazaSort.IMPORTED
+                                        }
+                                        runCatching {
+                                            app.booklistPlazaService.fetchBooklists(sort = coreSort, query = query)
+                                        }.onSuccess { list ->
+                                            booklistPlazaItems = list.map { bl ->
+                                                CommunityBooklistUi(
+                                                    id = bl.id,
+                                                    title = bl.title,
+                                                    description = bl.tagline,
+                                                    authorName = bl.authorName.ifBlank { "书友" },
+                                                    tags = bl.tags,
+                                                    books = bl.items.map { item ->
+                                                        CommunityBooklistBookUi(
+                                                            title = item.title,
+                                                            author = item.author,
+                                                            rating = item.rating.toInt().coerceIn(1, 5),
+                                                            review = item.review
+                                                        )
+                                                    },
+                                                    likesCount = bl.likesCount,
+                                                    importsCount = bl.importsCount,
+                                                    likedByMe = bl.likedByMe ?: false,
+                                                    updatedAtEpochMs = runCatching { Instant.parse(bl.updatedAt).toEpochMilli() }.getOrDefault(0L)
+                                                )
+                                            }
+                                            isLoadingBooklistPlaza = false
+                                        }.onFailure { err ->
+                                            booklistPlazaError = err.message ?: "书荒广场加载失败"
+                                            isLoadingBooklistPlaza = false
+                                        }
+                                    }
+                                },
+                                onToggleBooklistLike = { booklistId ->
+                                    scope.launch {
+                                        runCatching { app.booklistPlazaService.toggleLike(booklistId) }
+                                            .onSuccess { res ->
+                                                booklistPlazaItems = booklistPlazaItems.map { item ->
+                                                    if (item.id == booklistId) {
+                                                        item.copy(likedByMe = res.liked, likesCount = res.likesCount)
+                                                    } else {
+                                                        item
+                                                    }
+                                                }
+                                            }
+                                    }
+                                },
+                                onImportBooklistBook = { booklistId, bookTitle ->
+                                    scope.launch(Dispatchers.IO) {
+                                        app.booklistPlazaService.recordImport(booklistId)
+                                    }
+                                    searchInitialQuery = bookTitle
+                                    searchInitialMode = SearchOverlayMode.ONLINE_AGGREGATE
+                                    selectTab(RootTab.SEARCH)
+                                },
+                                onPublishBooklist = { title, description, bookTitles ->
+                                    scope.launch {
+                                        runCatching {
+                                            app.booklistPlazaService.publishBooklist(
+                                                title = title,
+                                                tagline = description,
+                                                tags = listOf("书荒推荐"),
+                                                items = bookTitles.map { CommunityBooklistItem(title = it) }
+                                            )
+                                        }.onSuccess { published ->
+                                            val ui = CommunityBooklistUi(
+                                                id = published.id,
+                                                title = published.title,
+                                                description = published.tagline,
+                                                authorName = published.authorName.ifBlank { hubUser?.displayName ?: "书友" },
+                                                tags = published.tags,
+                                                books = published.items.map { CommunityBooklistBookUi(title = it.title, author = it.author) },
+                                                likesCount = published.likesCount,
+                                                importsCount = published.importsCount,
+                                                updatedAtEpochMs = System.currentTimeMillis()
+                                            )
+                                            booklistPlazaItems = listOf(ui) + booklistPlazaItems.filterNot { it.id == ui.id }
+                                            booklistPlazaError = null
+                                        }.onFailure { err ->
+                                            booklistPlazaError = err.message ?: "发布书单失败"
+                                        }
+                                    }
+                                },
+                                dockVisibility = dockVisibility
+                            )
+                        }
+
+                        TabRootPage(
+                            tab = RootTab.AI_COMPANION,
+                            active = selectedTab == RootTab.AI_COMPANION,
+                            visitedTabs = visitedTabs
+                        ) {
+                            val weeklyMinutes = remember(journalMiniStats) { journalMiniStats.third.sum() }
+                            val weeklyActiveDays = remember(journalMiniStats) { journalMiniStats.third.count { it > 0 } }
+                            AiCompanionHubScreen(
+                                todayReadingMinutes = journalMiniStats.first,
+                                weeklyMinutes = weeklyMinutes,
+                                weeklyActiveDays = weeklyActiveDays,
+                                dailyEcho = aiHubDailyEcho,
+                                catchupBriefs = aiHubCatchupBriefs,
+                                archivedBooks = aiHubArchivedBooks,
+                                unarchivedBookCount = (books.size - aiHubArchivedBooks.size).coerceAtLeast(0),
+                                mindMapNodes = aiHubMindMapNodes,
+                                brainHits = brainHits,
+                                onSubmitBrainSearch = { query ->
+                                    scope.launch(Dispatchers.Default) {
+                                        val docs = GlobalKnowledgeBrainService.collectDocuments(
+                                            books = books.map { b ->
+                                                KnowledgeBrainBookInput(
+                                                    id = b.id,
+                                                    title = b.title,
+                                                    currentChapterIndex = b.currentChapterIndex
+                                                )
+                                            },
+                                            notes = allNotes.map { n ->
+                                                KnowledgeBrainNoteInput(
+                                                    id = n.id,
+                                                    bookId = n.bookId,
+                                                    chapterIndex = n.chapterIndex,
+                                                    chapterTitle = n.chapterTitle,
+                                                    excerpt = n.paragraphExcerpt,
+                                                    content = n.content
+                                                )
+                                            },
+                                            characters = allCharacters.map { c ->
+                                                KnowledgeBrainCharacterInput(
+                                                    id = c.id,
+                                                    bookId = c.bookId,
+                                                    name = c.name,
+                                                    aliases = c.aliases,
+                                                    summary = c.relationshipNotes.ifBlank { c.role },
+                                                    firstSeenChapterIndex = c.firstChapterIndex,
+                                                    lastSeenChapterIndex = c.lastMentionChapterIndex
+                                                )
+                                            },
+                                            worldbuilding = allWorldbuilding.map { w ->
+                                                KnowledgeBrainCodexInput(
+                                                    id = w.id,
+                                                    bookId = w.bookId,
+                                                    categoryName = w.categoryRaw,
+                                                    name = w.name,
+                                                    summary = w.summary,
+                                                    firstChapterIndex = w.firstChapterIndex
+                                                )
+                                            },
+                                            clues = allForeshadowings.map { f ->
+                                                KnowledgeBrainClueInput(
+                                                    id = f.id,
+                                                    bookId = f.bookId,
+                                                    chapterIndex = f.plantedChapterIndex,
+                                                    chapterTitle = "第 ${f.plantedChapterIndex + 1} 章",
+                                                    title = f.title,
+                                                    excerpt = f.clueExcerpt,
+                                                    resolutionNote = f.resolutionNote,
+                                                    isResolved = f.statusRaw == "resolved"
+                                                )
+                                            },
+                                            strictSpoilerFree = app.aiCompanionSettingsStateHolder.uiState.value.spoilerFreeGuardEnabled,
+                                            includeCachedChapters = false
+                                        )
+                                        val hits = GlobalKnowledgeBrainService.search(query = query, documents = docs)
+                                            .map { hit ->
+                                                GlobalKnowledgeBrainHitUi(
+                                                    id = hit.id,
+                                                    bookId = hit.document.bookId,
+                                                    bookTitle = hit.document.bookTitle,
+                                                    chapterTitle = hit.document.chapterTitle,
+                                                    snippet = hit.snippet,
+                                                    matchKindLabel = hit.document.source.displayName,
+                                                    bm25Score = hit.score
+                                                )
+                                            }
+                                        withContext(Dispatchers.Main) {
+                                            brainHits = hits
+                                        }
+                                    }
+                                },
+                                onOpenBrainHit = { hit ->
+                                    books.firstOrNull { it.id == hit.bookId }?.let { openBookByMediaType(it) }
+                                },
+                                onOpenBookArchive = { bookId ->
+                                    books.firstOrNull { it.id == bookId }?.let { openBookByMediaType(it) }
+                                },
+                                onTriggerBookCollection = { bookId ->
+                                    books.firstOrNull { it.id == bookId }?.let { openBookByMediaType(it) }
+                                },
+                                onOpenPodcastStudio = { bookId ->
+                                    val target = bookId?.let { id -> books.firstOrNull { it.id == id } }
+                                        ?: books.maxByOrNull { it.lastReadAt }
+                                    if (target != null) {
+                                        openAudiobookForBook(target)
+                                    }
+                                },
+                                onOpenAiSettings = {
                                     selectTab(RootTab.SETTINGS)
                                 },
                                 dockVisibility = dockVisibility
@@ -1421,31 +2012,7 @@ private fun GuanyeRootScreen(
                                 onImportSourceFile = {
                                     importSourceFileLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                                 },
-                                onImportSourceUrl = { url ->
-                                    scope.launch(Dispatchers.IO) {
-                                        runCatching {
-                                            val req = Request.Builder().url(url).get().build()
-                                            val raw = OkHttpClient().newCall(req).execute().use { resp ->
-                                                if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-                                                resp.body?.string().orEmpty()
-                                            }
-                                            val decoded = LegadoBookSource.decodeSources(raw)
-                                            val now = System.currentTimeMillis()
-                                            app.database.bookSourceDao().upsertAll(
-                                                decoded.map { src ->
-                                                    BookSourceEntity(
-                                                        sourceURL = src.bookSourceUrl,
-                                                        name = src.bookSourceName,
-                                                        groupName = src.bookSourceGroup.orEmpty(),
-                                                        enabled = src.enabled,
-                                                        rawJSON = raw,
-                                                        updatedAt = now
-                                                    )
-                                                }
-                                            )
-                                        }
-                                    }
-                                },
+                                onImportSourceUrl = ::importLegadoSourcesFromUrl,
                                 onRunSourceDebug = { entity, keyword, onStep, onDone ->
                                     scope.launch {
                                         runCatching {
@@ -1653,9 +2220,167 @@ private fun GuanyeRootScreen(
                                 onClearDiagnosticLogs = { app.diagnosticLogStore.clear() },
                                 onExportDiagnosticReport = {
                                     pendingTextExportContent = app.diagnosticLogStore.exportRedactedReport(
-                                        mapOf("appVersion" to "0.3.9", "platform" to "Android")
+                                        mapOf("appVersion" to "0.3.21", "platform" to "Android")
                                     )
                                     exportTextFileLauncher.launch("guanye-diagnostics-redacted.txt")
+                                },
+                                themeStoreItems = themeStoreItems,
+                                themeStoreInstalledVersions = themeStoreInstalledVersions,
+                                hubUser = hubUser,
+                                isThemeStoreRefreshing = isThemeStoreRefreshing,
+                                themeStoreError = themeStoreError,
+                                onRefreshThemeStore = ::refreshThemeStoreCatalog,
+                                onInstallThemeStoreItem = { uiItem ->
+                                    val rawItem = themeStoreRawById[uiItem.id]
+                                    if (rawItem != null) {
+                                        scope.launch {
+                                            themeStoreError = null
+                                            runCatching {
+                                                app.themeStoreClient.downloadAndImportThemePack(
+                                                    item = rawItem,
+                                                    assetStore = app.themeAssetStore,
+                                                    tempDirectory = File(context.cacheDir, "ThemeStoreDownloads"),
+                                                    fontRegistry = app.customFontRegistry
+                                                )
+                                            }.onSuccess { imported ->
+                                                app.themeStudioStateHolder.addImportedPack(imported.pack, activate = true)
+                                                app.diagnosticLogStore.info(
+                                                    DiagnosticLogCategory.THEME,
+                                                    "主题商店已安装：${imported.pack.name}"
+                                                )
+                                            }.onFailure { err ->
+                                                themeStoreError = err.message ?: "主题下载安装失败"
+                                            }
+                                        }
+                                    }
+                                },
+                                onToggleThemeStoreLike = { uiItem ->
+                                    scope.launch {
+                                        runCatching { app.themeStoreClient.toggleLike(uiItem.id) }
+                                            .onSuccess { res ->
+                                                themeStoreItems = themeStoreItems.map { cur ->
+                                                    if (cur.id == uiItem.id) {
+                                                        cur.copy(likedByMe = res.liked, likesCount = res.likesCount)
+                                                    } else {
+                                                        cur
+                                                    }
+                                                }
+                                            }
+                                            .onFailure { err ->
+                                                themeStoreError = err.message
+                                            }
+                                    }
+                                },
+                                onRequestHubOtp = { email ->
+                                    scope.launch {
+                                        runCatching { app.themeStoreClient.sendEmailOtp(email = email) }
+                                            .onSuccess { msg ->
+                                                cloudStatusBanner = msg
+                                                themeStoreError = null
+                                            }
+                                            .onFailure { err ->
+                                                themeStoreError = err.message ?: "验证码发送失败"
+                                                cloudErrorMessage = err.message
+                                            }
+                                    }
+                                },
+                                onVerifyHubOtp = { email, code ->
+                                    scope.launch {
+                                        runCatching { app.themeStoreClient.verifyEmailOtp(email = email, code = code) }
+                                            .onSuccess { user ->
+                                                hubUser = ThemeStoreHubUserUi(
+                                                    email = user.email ?: email,
+                                                    displayName = user.displayName
+                                                )
+                                                themeStoreError = null
+                                                cloudErrorMessage = null
+                                                cloudStatusBanner = "已登录观页账号：${user.displayName}"
+                                                refreshCloudStatus()
+                                            }
+                                            .onFailure { err ->
+                                                themeStoreError = err.message ?: "验证码登录失败"
+                                                cloudErrorMessage = err.message
+                                            }
+                                    }
+                                },
+                                onPublishLocalThemePack = { packId, inviteCode ->
+                                    val pack = themeState.customPacks.firstOrNull { it.id == packId }
+                                        ?: themeState.activePack
+                                    scope.launch {
+                                        runCatching {
+                                            app.themeStoreClient.publishThemePack(
+                                                pack = pack,
+                                                assetStore = app.themeAssetStore,
+                                                tempDirectory = File(context.cacheDir, "ThemeStorePublish"),
+                                                existingRemoteId = pack.remoteSource?.remoteId,
+                                                inviteCode = inviteCode.takeIf { it.isNotBlank() }
+                                            )
+                                        }.onSuccess { published ->
+                                            themeStoreError = null
+                                            app.diagnosticLogStore.info(
+                                                DiagnosticLogCategory.THEME,
+                                                "已发布主题至官方商店：${published.name}（rev.${published.revision}）"
+                                            )
+                                            refreshThemeStoreCatalog()
+                                        }.onFailure { err ->
+                                            themeStoreError = err.message ?: "发布主题失败"
+                                        }
+                                    }
+                                },
+                                cloudSnapshot = cloudSnapshotUi,
+                                backgroundBackupBanner = backgroundBackupBannerUi,
+                                cloudStatusBanner = cloudStatusBanner,
+                                cloudErrorMessage = cloudErrorMessage,
+                                onCloudUploadIncremental = { inviteCode ->
+                                    cloudErrorMessage = null
+                                    app.syncCoordinator.launchBackgroundCloudUpload(
+                                        coordinator = app.backgroundBackupCoordinator,
+                                        cloudService = app.cloudSpaceService,
+                                        inviteCode = inviteCode,
+                                        knownRemoteStatus = cloudStatus,
+                                        onCompleted = { result ->
+                                            scope.launch(Dispatchers.Main) {
+                                                result.onSuccess { msg ->
+                                                    cloudStatusBanner = msg
+                                                    cloudErrorMessage = null
+                                                    refreshCloudStatus()
+                                                }.onFailure { err ->
+                                                    cloudErrorMessage = err.message ?: "云空间上传失败"
+                                                }
+                                            }
+                                        }
+                                    )
+                                },
+                                onCloudDownloadMerge = {
+                                    cloudErrorMessage = null
+                                    app.syncCoordinator.launchBackgroundCloudDownloadMerge(
+                                        coordinator = app.backgroundBackupCoordinator,
+                                        cloudService = app.cloudSpaceService,
+                                        onCompleted = { result ->
+                                            scope.launch(Dispatchers.Main) {
+                                                result.onSuccess { msg ->
+                                                    cloudStatusBanner = msg
+                                                    cloudErrorMessage = null
+                                                }.onFailure { err ->
+                                                    cloudErrorMessage = err.message ?: "云空间恢复失败"
+                                                }
+                                            }
+                                        }
+                                    )
+                                },
+                                onCancelBackgroundBackup = {
+                                    app.backgroundBackupCoordinator.cancelActive(BackgroundBackupChannel.CLOUD_SPACE)
+                                    cloudStatusBanner = "已取消观页云空间后台任务"
+                                },
+                                onDeleteCloudSnapshot = {
+                                    app.cloudSpaceService.clearIncrementalCache()
+                                    cloudStatus = null
+                                    cloudStatusBanner = "已清理本机云空间增量缓存"
+                                },
+                                onCopyCloudWorkspaceUrl = { url ->
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    clipboard?.setPrimaryClip(ClipData.newPlainText("观页云空间工作台", url))
+                                    cloudStatusBanner = "已复制电脑端网页工作台链接"
                                 },
                                 todayReadingMinutes = journalMiniStats.first,
                                 streakDays = journalMiniStats.second,
@@ -2172,6 +2897,20 @@ private fun GuanyeRootScreen(
                     null -> Unit
                 }
 
+                val floatingBackupBanner = backupState.activeFloatingBanner
+                if (floatingBackupBanner != null && !lockState.isLocked) {
+                    BackgroundBackupFloatingBanner(
+                        banner = floatingBackupBanner,
+                        onCancel = { app.backgroundBackupCoordinator.cancelActive(floatingBackupBanner.channel) },
+                        onDismiss = { app.backgroundBackupCoordinator.dismissFloatingPill() },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .statusBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
+                            .zIndex(20f)
+                    )
+                }
+
                 if (lockState.isLocked) {
                     PrivacyLockOverlay(
                         errorMessage = lockState.lastError,
@@ -2179,6 +2918,77 @@ private fun GuanyeRootScreen(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun BackgroundBackupFloatingBanner(
+    banner: BackgroundBackupBannerState,
+    onCancel: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = LocalAppSkinPalette.current
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .liquidGlassSurface(
+                palette = palette,
+                shape = RoundedCornerShape(18.dp)
+            )
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = banner.title,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.inkPrimary
+                )
+                Text(
+                    text = banner.detail,
+                    fontSize = 12.sp,
+                    color = palette.inkSecondary
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            if (banner.canCancel) {
+                LiquidGlassCapsuleButton(
+                    onClick = onCancel,
+                    palette = palette
+                ) {
+                    Text(text = "取消", fontSize = 12.sp, color = palette.accent)
+                }
+            } else {
+                LiquidGlassCapsuleButton(
+                    onClick = onDismiss,
+                    palette = palette
+                ) {
+                    Text(text = "收起", fontSize = 12.sp, color = palette.inkSecondary)
+                }
+            }
+        }
+        val fraction = banner.fraction
+        if (fraction != null) {
+            LinearProgressIndicator(
+                progress = { fraction.toFloat().coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth(),
+                color = palette.accent,
+                trackColor = palette.inkSecondary.copy(alpha = 0.16f)
+            )
+        } else {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth(),
+                color = palette.accent,
+                trackColor = palette.inkSecondary.copy(alpha = 0.16f)
+            )
         }
     }
 }

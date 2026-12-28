@@ -8,16 +8,27 @@ import org.junit.Test
 class DockVisibilityStoreTest {
 
     @Test
-    fun primaryTabsAreFixedFourPlusOne() {
+    fun primaryTabsAreFixedFivePlusOne() {
         assertEquals(
-            listOf(RootTab.BOOKSHELF, RootTab.DISCOVER, RootTab.JOURNAL, RootTab.SETTINGS),
+            listOf(
+                RootTab.BOOKSHELF,
+                RootTab.DISCOVER,
+                RootTab.AI_COMPANION,
+                RootTab.JOURNAL,
+                RootTab.SETTINGS
+            ),
             RootTab.primaryTabs
         )
         assertEquals("书架", RootTab.BOOKSHELF.title)
         assertEquals("发现", RootTab.DISCOVER.title)
+        assertEquals("伴读", RootTab.AI_COMPANION.title)
         assertEquals("手账", RootTab.JOURNAL.title)
         assertEquals("设置", RootTab.SETTINGS.title)
         assertEquals("搜索", RootTab.SEARCH.title)
+        assertEquals(0, RootTab.BOOKSHELF.primaryOrderIndex)
+        assertEquals(2, RootTab.AI_COMPANION.primaryOrderIndex)
+        assertEquals(4, RootTab.SETTINGS.primaryOrderIndex)
+        assertEquals(null, RootTab.SEARCH.primaryOrderIndex)
     }
 
     @Test

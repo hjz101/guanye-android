@@ -55,7 +55,9 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -96,6 +98,7 @@ import com.novelreader.app.core.model.WorldbuildingCategory
 import com.novelreader.app.core.reader.InBookSearchHit
 import com.novelreader.app.core.reader.PageTurnMode
 import com.novelreader.app.core.reader.ReaderTheme
+import com.novelreader.app.core.reader.tts.TtsPronunciationStore
 import com.novelreader.app.core.theme.AppSkinPalette
 import com.novelreader.app.core.theme.LocalAppSkinPalette
 import com.novelreader.app.core.theme.ThemeColorUtils
@@ -160,6 +163,8 @@ fun ReaderHudOverlay(
     onDeleteForeshadowing: (String) -> Unit = {},
     onAddWorldbuilding: (category: WorldbuildingCategory, name: String, summary: String) -> Unit = { _, _, _ -> },
     onDeleteWorldbuilding: (String) -> Unit = {},
+    onToggleSwipeUpToExit: (Boolean) -> Unit = {},
+    ttsPronunciationStore: TtsPronunciationStore = remember { TtsPronunciationStore() },
     palette: AppSkinPalette = LocalAppSkinPalette.current
 ) {
     var moreMenuExpanded by remember { mutableStateOf(false) }
@@ -328,6 +333,24 @@ fun ReaderHudOverlay(
                             onClick = {
                                 moreMenuExpanded = false
                                 onOpenSheet(ReaderSheetMode.AI_COMPANION)
+                            }
+                        )
+                        ReaderOverflowMenuItem(
+                            icon = Icons.Rounded.Podcasts,
+                            label = "AI 双人播客",
+                            palette = palette,
+                            onClick = {
+                                moreMenuExpanded = false
+                                onOpenSheet(ReaderSheetMode.AI_PODCAST)
+                            }
+                        )
+                        ReaderOverflowMenuItem(
+                            icon = Icons.Rounded.RecordVoiceOver,
+                            label = "TTS 发音词典",
+                            palette = palette,
+                            onClick = {
+                                moreMenuExpanded = false
+                                onOpenSheet(ReaderSheetMode.TTS_PRONUNCIATION)
                             }
                         )
                         ReaderOverflowMenuItem(
@@ -591,6 +614,7 @@ fun ReaderHudOverlay(
                             onSelectPageTurnMode = onSelectPageTurnMode,
                             onSelectReaderTheme = onSelectReaderTheme,
                             onToggleDualColumn = onToggleDualColumn,
+                            onToggleSwipeUpToExit = onToggleSwipeUpToExit,
                             onClose = onCloseSheet,
                             palette = palette
                         )
@@ -690,6 +714,27 @@ fun ReaderHudOverlay(
                             onAddEntry = onAddWorldbuilding,
                             onDeleteEntry = onDeleteWorldbuilding,
                             onJumpChapter = onSelectChapter,
+                            onClose = onCloseSheet,
+                            palette = palette
+                        )
+                        ReaderSheetMode.TTS_PRONUNCIATION -> TtsPronunciationSheet(
+                            store = ttsPronunciationStore,
+                            bookId = state.bookId.ifBlank { null },
+                            onClose = onCloseSheet,
+                            palette = palette
+                        )
+                        ReaderSheetMode.AI_PODCAST -> AiDualHostPodcastSheet(
+                            bookId = state.bookId,
+                            bookTitle = state.bookTitle,
+                            chapterRangeLabel = "第 1–${state.currentChapterIndex + 1} 章",
+                            contextHighlights = remember(state.currentPageText, state.notes) {
+                                buildList {
+                                    state.notes.take(3).forEach { add(it.paragraphExcerpt.ifBlank { it.content }) }
+                                    if (isEmpty() && state.currentPageText.isNotBlank()) {
+                                        addAll(state.currentPageText.lineSequence().map { it.trim() }.filter { it.length >= 12 }.take(3).toList())
+                                    }
+                                }
+                            },
                             onClose = onCloseSheet,
                             palette = palette
                         )
@@ -1407,6 +1452,7 @@ private fun ReaderTypographySheet(
     onSelectPageTurnMode: (PageTurnMode) -> Unit,
     onSelectReaderTheme: (ReaderTheme) -> Unit,
     onToggleDualColumn: (Boolean) -> Unit,
+    onToggleSwipeUpToExit: (Boolean) -> Unit,
     onClose: () -> Unit,
     palette: AppSkinPalette
 ) {
@@ -1536,6 +1582,26 @@ private fun ReaderTypographySheet(
                 Switch(
                     checked = state.typography.dualColumnInLandscape,
                     onCheckedChange = onToggleDualColumn,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = palette.primaryButtonFg,
+                        checkedTrackColor = palette.accent,
+                        uncheckedThumbColor = palette.inkSecondary,
+                        uncheckedTrackColor = palette.cardSurface
+                    )
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 44.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(text = "上滑退出阅读", color = palette.inkPrimary, fontSize = 14.sp)
+                Switch(
+                    checked = state.swipeUpToExitEnabled,
+                    onCheckedChange = onToggleSwipeUpToExit,
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = palette.primaryButtonFg,
                         checkedTrackColor = palette.accent,

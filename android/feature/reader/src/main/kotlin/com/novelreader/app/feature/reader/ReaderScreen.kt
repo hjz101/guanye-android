@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -89,7 +91,36 @@ fun ReaderScreen(
         }
     }
 
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .then(
+                if (state.swipeUpToExitEnabled &&
+                    state.pageTurnMode != PageTurnMode.SCROLL &&
+                    !state.isHudVisible &&
+                    state.activeSheet == ReaderSheetMode.NONE
+                ) {
+                    Modifier.pointerInput(state.swipeUpToExitEnabled, state.pageTurnMode) {
+                        var cumulativeDy = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { cumulativeDy = 0f },
+                            onDragEnd = {
+                                if (cumulativeDy <= -180f) {
+                                    onBack()
+                                }
+                                cumulativeDy = 0f
+                            },
+                            onDragCancel = { cumulativeDy = 0f },
+                            onVerticalDrag = { _, dragAmount ->
+                                cumulativeDy += dragAmount
+                            }
+                        )
+                    }
+                } else {
+                    Modifier
+                }
+            )
+    ) {
         val widthDp = maxWidth.value
         val heightDp = maxHeight.value
 
@@ -246,6 +277,52 @@ fun ReaderScreen(
             }
         }
 
+        // v0.3.21 Matched character/codex chips strip (zero-latency, when HUD hidden and no modal open)
+        if (!state.isHudVisible && state.activeSheet == ReaderSheetMode.NONE && state.selectedParagraphExcerpt == null) {
+            ReaderParagraphEntityChipsStrip(
+                pageText = state.currentPageText,
+                characters = state.characters,
+                worldbuildingEntries = state.worldbuildingEntries,
+                onSelectCharacter = { controller.openSheet(ReaderSheetMode.CHARACTER_GRAPH) },
+                onSelectWorldbuilding = { controller.openSheet(ReaderSheetMode.WORLDBUILDING) },
+                palette = palette,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .navigationBarsPadding()
+                    .padding(start = 16.dp, end = 78.dp, bottom = 36.dp)
+            )
+        }
+
+        // v0.3.21 Floating Liquid Glass Jump-Back Capsule
+        if (state.activeSheet == ReaderSheetMode.NONE && state.selectedParagraphExcerpt == null) {
+            ReaderJumpBackCapsule(
+                origin = state.jumpHistoryOrigin,
+                stackDepth = state.jumpHistoryDepth,
+                onJumpBack = { controller.jumpBackToPreviousOrigin() },
+                onDismiss = { controller.clearJumpHistory() },
+                palette = palette,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .navigationBarsPadding()
+                    .padding(start = 16.dp, bottom = if (state.isHudVisible) 156.dp else 88.dp)
+            )
+        }
+
+        // v0.3.21 Floating AI Companion Mascot Orb
+        if (state.aiMascotOrbEnabled && !state.isHudVisible && state.activeSheet == ReaderSheetMode.NONE && state.selectedParagraphExcerpt == null) {
+            ReaderAiMascotOrb(
+                bookTitle = state.bookTitle,
+                chapterTitle = state.currentChapterTitle,
+                onOpenAiCompanion = { controller.openSheet(ReaderSheetMode.AI_COMPANION) },
+                onOpenDualHostPodcast = { controller.openSheet(ReaderSheetMode.AI_PODCAST) },
+                palette = palette,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 16.dp, bottom = 36.dp)
+            )
+        }
+
         ReaderHudOverlay(
             state = state,
             onBack = onBack,
@@ -300,6 +377,7 @@ fun ReaderScreen(
             onDeleteForeshadowing = { controller.deleteForeshadowing(it) },
             onAddWorldbuilding = { cat, name, summary -> controller.addWorldbuildingEntry(cat, name, summary) },
             onDeleteWorldbuilding = { controller.deleteWorldbuildingEntry(it) },
+            onToggleSwipeUpToExit = { controller.setSwipeUpToExitEnabled(it) },
             palette = palette
         )
     }

@@ -160,4 +160,29 @@ class BookshelfStateTest {
         holder.selectCategory(null)
         assertEquals("我的合集", holder.uiState.value.scopeLabel("我的合集"))
     }
+
+    @Test
+    fun mediaBadgeRecognizesMobiAzw3AndStandardFormats() {
+        val mobiBook = BookEntity(
+            id = "m1",
+            title = "剑来",
+            sourceTypeRaw = "localMOBI",
+            bookURL = "jianlai.mobi"
+        )
+        val azw3Book = BookEntity(
+            id = "m2",
+            title = "诡秘之主",
+            sourceTypeRaw = "localMOBI",
+            bookURL = "lord_of_mysteries.azw3"
+        )
+        val txtBook = BookEntity(
+            id = "t1",
+            title = "雪中悍刀行",
+            sourceTypeRaw = BookSourceType.LOCAL_TXT.rawValue,
+            bookURL = "snow.txt"
+        )
+        assertEquals("MOBI", bookMediaBadgeLabel(mobiBook))
+        assertEquals("AZW3", bookMediaBadgeLabel(azw3Book))
+        assertNull(bookMediaBadgeLabel(txtBook))
+    }
 }

@@ -1,25 +1,46 @@
 package com.novelreader.app
 
 import android.net.Uri
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
 
 /**
- * Parsed `guanye://` deep-link routes aligned 1:1 with iOS `MainTabView.swift` & `AppIntentRoutes.swift`.
+ * Parsed `guanye://` and `legado://` deep-link routes aligned 1:1 with iOS v0.3.21
+ * (`MainTabView.swift`, `AppIntentRoutes.swift`, and `legado://import/bookSource`).
  */
 sealed interface GuanyeDeepLink {
     data object Resume : GuanyeDeepLink
     data object Appearance : GuanyeDeepLink
     data object Notes : GuanyeDeepLink
+    data object AiCompanion : GuanyeDeepLink
     data class Audio(val sleepMinutes: Int?) : GuanyeDeepLink
     data class OpenBook(val bookId: String?) : GuanyeDeepLink
     data class Search(val query: String?) : GuanyeDeepLink
+    data class LegadoImportBookSource(val srcUrl: String?) : GuanyeDeepLink
     data class Unknown(val raw: String) : GuanyeDeepLink
 
     companion object {
         const val SCHEME = "guanye"
+        const val LEGADO_SCHEME = "legado"
 
         fun parse(rawUri: String?): GuanyeDeepLink? {
             if (rawUri.isNullOrBlank()) return null
             val trimmed = rawUri.trim()
+
+            if (trimmed.startsWith("$LEGADO_SCHEME://", ignoreCase = true)) {
+                val remainder = trimmed.substring("$LEGADO_SCHEME://".length)
+                val questionIdx = remainder.indexOf('?')
+                val hostAndPath = (if (questionIdx >= 0) remainder.substring(0, questionIdx) else remainder).lowercase()
+                val queryString = if (questionIdx >= 0) remainder.substring(questionIdx + 1) else ""
+                val query = parseQuery(queryString)
+                return if (hostAndPath.startsWith("import/booksource") || hostAndPath == "import") {
+                    val src = query["src"]?.let(::decodePercent)?.takeIf { it.isNotBlank() }
+                    LegadoImportBookSource(srcUrl = src)
+                } else {
+                    Unknown(trimmed)
+                }
+            }
+
             if (!trimmed.startsWith("$SCHEME://", ignoreCase = true)) return null
             val remainder = trimmed.substring("$SCHEME://".length)
             val questionIdx = remainder.indexOf('?')
@@ -32,9 +53,10 @@ sealed interface GuanyeDeepLink {
                 "resume" -> Resume
                 "appearance", "theme" -> Appearance
                 "notes", "journal" -> Notes
+                "ai", "companion" -> AiCompanion
                 "audio" -> Audio(sleepMinutes = query["sleepMinutes"]?.toIntOrNull())
                 "open" -> OpenBook(bookId = query["bookId"] ?: query["id"])
-                "search" -> Search(query = query["q"] ?: query["query"])
+                "search" -> Search(query = (query["q"] ?: query["query"])?.let(::decodePercent))
                 else -> Unknown(trimmed)
             }
         }
@@ -54,5 +76,8 @@ sealed interface GuanyeDeepLink {
                 }
             }
         }
+
+        private fun decodePercent(raw: String): String =
+            runCatching { URLDecoder.decode(raw, StandardCharsets.UTF_8.name()) }.getOrDefault(raw)
     }
 }

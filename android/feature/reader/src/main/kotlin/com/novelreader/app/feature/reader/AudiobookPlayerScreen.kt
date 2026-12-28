@@ -28,9 +28,11 @@ import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Spellcheck
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Slider
@@ -56,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import com.novelreader.app.core.reader.tts.EdgeVoicePreset
 import com.novelreader.app.core.reader.tts.TtsEngineKind
 import com.novelreader.app.core.reader.tts.TtsPlaybackController
+import com.novelreader.app.core.reader.tts.TtsPronunciationStore
 import com.novelreader.app.core.theme.AppSkinPalette
 import com.novelreader.app.core.theme.LocalAppSkinPalette
 import com.novelreader.app.core.uiglass.GroupedStudyCanvas
@@ -72,7 +75,9 @@ private enum class AudiobookSheet {
     SLEEP_TIMER,
     AMBIENT_MIXER,
     VOICE_ENGINE,
-    CHAPTERS
+    CHAPTERS,
+    PRONUNCIATION,
+    AI_PODCAST
 }
 
 /**
@@ -91,6 +96,7 @@ fun AudiobookPlayerScreen(
 
     val state by controller.state.collectAsState()
     var activeSheet by remember { mutableStateOf(AudiobookSheet.NONE) }
+    val pronunciationStore = remember { TtsPronunciationStore() }
     val coverColor = remember(state.bookId) { AppSkinPalette.covers.cloth(state.bookId.ifBlank { state.bookTitle }) }
 
     GroupedStudyCanvas(palette = palette, modifier = modifier.fillMaxSize()) {
@@ -368,6 +374,26 @@ fun AudiobookPlayerScreen(
                     }
                 }
 
+                AudiobookSheet.PRONUNCIATION -> {
+                    TtsPronunciationSheet(
+                        store = pronunciationStore,
+                        bookId = state.bookId.ifBlank { null },
+                        onClose = { activeSheet = AudiobookSheet.NONE },
+                        palette = palette
+                    )
+                }
+
+                AudiobookSheet.AI_PODCAST -> {
+                    AiDualHostPodcastSheet(
+                        bookId = state.bookId,
+                        bookTitle = state.bookTitle.ifEmpty { "观页听书" },
+                        chapterRangeLabel = state.chapterTitle.ifEmpty { "第 ${state.chapterIndex + 1} 章" },
+                        contextHighlights = state.paragraphs.take(3),
+                        onClose = { activeSheet = AudiobookSheet.NONE },
+                        palette = palette
+                    )
+                }
+
                 AudiobookSheet.NONE -> Unit
             }
 
@@ -469,6 +495,30 @@ fun AudiobookPlayerScreen(
                         contentDescription = "语音引擎与音色"
                     ) {
                         Icon(Icons.Rounded.RecordVoiceOver, contentDescription = null, tint = palette.inkPrimary)
+                    }
+                    LiquidGlassIconOrb(
+                        onClick = { activeSheet = if (activeSheet == AudiobookSheet.PRONUNCIATION) AudiobookSheet.NONE else AudiobookSheet.PRONUNCIATION },
+                        palette = palette,
+                        tint = if (activeSheet == AudiobookSheet.PRONUNCIATION) palette.accent.copy(alpha = 0.2f) else null,
+                        contentDescription = "TTS 发音词典"
+                    ) {
+                        Icon(
+                            Icons.Rounded.Spellcheck,
+                            contentDescription = null,
+                            tint = if (activeSheet == AudiobookSheet.PRONUNCIATION) palette.accent else palette.inkPrimary
+                        )
+                    }
+                    LiquidGlassIconOrb(
+                        onClick = { activeSheet = if (activeSheet == AudiobookSheet.AI_PODCAST) AudiobookSheet.NONE else AudiobookSheet.AI_PODCAST },
+                        palette = palette,
+                        tint = if (activeSheet == AudiobookSheet.AI_PODCAST) palette.accent.copy(alpha = 0.2f) else null,
+                        contentDescription = "AI 双人播客"
+                    ) {
+                        Icon(
+                            Icons.Rounded.Podcasts,
+                            contentDescription = null,
+                            tint = if (activeSheet == AudiobookSheet.AI_PODCAST) palette.accent else palette.inkPrimary
+                        )
                     }
                 }
             }

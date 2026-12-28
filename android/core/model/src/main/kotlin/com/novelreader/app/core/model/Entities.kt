@@ -6,7 +6,14 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import java.util.UUID
 
-@Entity(tableName = "books")
+@Entity(
+    tableName = "books",
+    indices = [
+        Index(value = ["contentFileHash"]),
+        Index(value = ["sourceTypeRaw"]),
+        Index(value = ["lastReadAt"])
+    ]
+)
 data class BookEntity(
     @PrimaryKey
     val id: String = UUID.randomUUID().toString(),
@@ -47,6 +54,8 @@ data class BookEntity(
     val fattenTargetChapters: Int? = null,
     val isPreviewOnly: Boolean? = null,
     val isUpdateCheckDisabled: Boolean? = null,
+    /** Lowercase hex SHA-256 digest of imported local file bytes for duplicate detection. */
+    val contentFileHash: String? = null,
     val addedAt: Long = System.currentTimeMillis(),
     val lastReadAt: Long = addedAt
 ) {
@@ -155,6 +164,7 @@ data class ChapterEntity(
         if (!cachedContent.isNullOrEmpty()) return true
         return byteLength > 0 ||
             sourceType == BookSourceType.LOCAL_EPUB ||
+            sourceType == BookSourceType.LOCAL_MOBI ||
             sourceType == BookSourceType.LOCAL_AUDIO
     }
 
@@ -177,7 +187,10 @@ data class ChapterEntity(
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index(value = ["bookId"])]
+    indices = [
+        Index(value = ["bookId"]),
+        Index(value = ["bookId", "chapterIndex"])
+    ]
 )
 data class BookmarkEntity(
     @PrimaryKey
@@ -195,7 +208,13 @@ data class BookmarkEntity(
         get() = BookmarkPositionKind.fromRaw(positionKindRaw)
 }
 
-@Entity(tableName = "book_sources")
+@Entity(
+    tableName = "book_sources",
+    indices = [
+        Index(value = ["enabled"]),
+        Index(value = ["updatedAt"])
+    ]
+)
 data class BookSourceEntity(
     @PrimaryKey
     val sourceURL: String,
@@ -357,6 +376,25 @@ data class VocabularyEntity(
     val isMastered: Boolean
         get() = masteryLevel >= 2
 }
+
+@Entity(
+    tableName = "tts_pronunciation_rules",
+    indices = [
+        Index(value = ["bookId"]),
+        Index(value = ["source"])
+    ]
+)
+data class TtsPronunciationRuleEntity(
+    @PrimaryKey
+    val id: String = UUID.randomUUID().toString(),
+    val source: String,
+    val spoken: String,
+    /** Null applies globally across all books; non-null scopes to a specific book ID. */
+    val bookId: String? = null,
+    val isEnabled: Boolean = true,
+    val note: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
 
 /**
  * Lightweight URL-based media detector matching iOS `Book.resolvedMediaCategory` fallback

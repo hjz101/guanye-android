@@ -3,6 +3,7 @@ package com.novelreader.app.feature.discover
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -80,6 +82,7 @@ fun BookDetailScreen(
     onSwitchSource: (SearchBookResult) -> Unit = {},
     onAddToBookshelf: (SearchBookResult, List<ChapterMeta>) -> Unit = { _, _ -> },
     onStartReading: (SearchBookResult, List<ChapterMeta>, Int) -> Unit = { _, _, _ -> },
+    onInvokeIntroButton: (BookDetailIntroButton) -> Unit = {},
     dockVisibility: DockVisibilityStore? = LocalDockVisibilityStore.current,
     modifier: Modifier = Modifier
 ) {
@@ -114,6 +117,7 @@ fun BookDetailScreen(
         onStartReading = { chapterIndex ->
             onStartReading(state.selectedResult, state.chapters, chapterIndex)
         },
+        onInvokeIntroButton = onInvokeIntroButton,
         dockVisibility = dockVisibility,
         modifier = modifier
     )
@@ -137,6 +141,7 @@ fun BookDetailScreen(
     onToggleTocOrder: () -> Unit,
     onAddToBookshelf: () -> Unit,
     onStartReading: (chapterIndex: Int) -> Unit,
+    onInvokeIntroButton: (BookDetailIntroButton) -> Unit = {},
     dockVisibility: DockVisibilityStore? = LocalDockVisibilityStore.current,
     modifier: Modifier = Modifier
 ) {
@@ -229,7 +234,11 @@ fun BookDetailScreen(
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             item(key = "intro") {
-                                BookDetailIntroCard(intro = book.intro, palette = palette)
+                                BookDetailIntroCard(
+                                    intro = book.intro,
+                                    palette = palette,
+                                    onInvokeIntroButton = onInvokeIntroButton
+                                )
                             }
                             item(key = "toc_header") {
                                 BookDetailTocHeader(
@@ -267,7 +276,11 @@ fun BookDetailScreen(
                             )
                         }
                         item(key = "intro") {
-                            BookDetailIntroCard(intro = book.intro, palette = palette)
+                            BookDetailIntroCard(
+                                intro = book.intro,
+                                palette = palette,
+                                onInvokeIntroButton = onInvokeIntroButton
+                            )
                         }
                         item(key = "toc_header") {
                             BookDetailTocHeader(
@@ -574,11 +587,106 @@ private fun BookDetailHeroCard(
     }
 }
 
+/**
+ * Clickable intro action extracted from Legado `<usehtml><button>label@onclick:script</button></usehtml>` markup
+ * (1:1 port of iOS `BookDetailUseHTMLButton`, commit `7c85e0a`).
+ */
+data class BookDetailIntroButton(
+    val id: Int,
+    val title: String,
+    val script: String
+)
+
+data class ParsedBookDetailIntro(
+    val bodyText: String,
+    val buttons: List<BookDetailIntroButton> = emptyList(),
+    val isUseHtml: Boolean = false
+)
+
+/**
+ * Pure-Kotlin parser mirroring iOS `BookDetailUseWebIntroHelper` (`BookDetailSupportViews.swift` L273-370).
+ */
+object BookDetailUseHtmlParser {
+    private val openHtmlTagRegex = Regex("(?i)<\\s*usehtml\\b[^>]*>")
+    private val closeHtmlTagRegex = Regex("(?i)</\\s*usehtml\\s*>")
+    private val openWebTagRegex = Regex("(?i)<\\s*useweb\\b[^>]*>")
+    private val closeWebTagRegex = Regex("(?i)</\\s*useweb\\s*>")
+    private val buttonTagRegex = Regex("(?is)<\\s*button\\b[^>]*>(.*?)</\\s*button\\s*>")
+    private val styleBlockRegex = Regex("(?is)<\\s*style\\b[^>]*>[\\s\\S]*?</\\s*style\\s*>")
+    private val scriptBlockRegex = Regex("(?is)<\\s*script\\b[^>]*>[\\s\\S]*?</\\s*script\\s*>")
+    private val brTagRegex = Regex("(?i)<\\s*br\\s*/?\\s*>")
+    private val stripTagsRegex = Regex("<[^>]+>")
+    private val trailingFavoriteLabelRegex = Regex("(?:\\n|\\s)*收藏\\s*$")
+    private val multiNewlinesRegex = Regex("\\n{3,}")
+
+    fun isUseHtml(raw: String): Boolean = raw.contains("<usehtml", ignoreCase = true)
+
+    fun isUseWeb(raw: String): Boolean = raw.contains("<useweb", ignoreCase = true)
+
+    fun parse(raw: String): ParsedBookDetailIntro {
+        if (isUseHtml(raw)) {
+            var html = raw
+                .replace(openHtmlTagRegex, "")
+                .replace(closeHtmlTagRegex, "")
+                .replace(styleBlockRegex, "")
+                .replace(scriptBlockRegex, "")
+
+            val buttons = mutableListOf<BookDetailIntroButton>()
+            buttonTagRegex.findAll(html).forEachIndexed { idx, match ->
+                val inner = match.groupValues.getOrElse(1) { "" }
+                val sepIdx = inner.indexOf("@onclick:", ignoreCase = true)
+                if (sepIdx >= 0) {
+                    val label = unescapeHtml(inner.substring(0, sepIdx)).trim()
+                    val script = unescapeHtml(inner.substring(sepIdx + "@onclick:".length)).trim()
+                    if (label.isNotEmpty() && script.isNotEmpty()) {
+                        buttons += BookDetailIntroButton(id = idx, title = label, script = script)
+                    }
+                }
+            }
+            html = html.replace(buttonTagRegex, "")
+            html = html.replace(brTagRegex, "\n").replace(stripTagsRegex, "")
+
+            var text = unescapeHtml(html)
+            if (buttons.isNotEmpty()) {
+                text = text.replace(trailingFavoriteLabelRegex, "")
+            }
+            text = text.replace(multiNewlinesRegex, "\n\n").trim()
+            return ParsedBookDetailIntro(bodyText = text, buttons = buttons, isUseHtml = true)
+        }
+
+        if (isUseWeb(raw)) {
+            val cleaned = raw
+                .replace(openWebTagRegex, "")
+                .replace(closeWebTagRegex, "")
+                .replace(styleBlockRegex, "")
+                .replace(scriptBlockRegex, "")
+                .replace(brTagRegex, "\n")
+                .replace(stripTagsRegex, " ")
+                .let(::unescapeHtml)
+                .replace(multiNewlinesRegex, "\n\n")
+                .trim()
+            return ParsedBookDetailIntro(bodyText = cleaned, buttons = emptyList(), isUseHtml = false)
+        }
+
+        return ParsedBookDetailIntro(bodyText = raw.trim(), buttons = emptyList(), isUseHtml = false)
+    }
+
+    private fun unescapeHtml(input: String): String = input
+        .replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
+}
+
 @Composable
 private fun BookDetailIntroCard(
     intro: String,
-    palette: AppSkinPalette
+    palette: AppSkinPalette,
+    onInvokeIntroButton: (BookDetailIntroButton) -> Unit = {}
 ) {
+    val parsed = remember(intro) { BookDetailUseHtmlParser.parse(intro) }
     GroupedStudyCard(palette = palette, modifier = Modifier.fillMaxWidth()) {
         Column(
             modifier = Modifier
@@ -594,11 +702,34 @@ private fun BookDetailIntroCard(
             )
             HorizontalDivider(color = palette.cardBorder)
             Text(
-                text = intro.trim().ifEmpty { "暂无简介" },
+                text = parsed.bodyText.ifEmpty { "暂无简介" },
                 fontSize = 13.sp,
                 color = palette.inkSecondary,
                 lineHeight = 20.sp
             )
+            if (parsed.buttons.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    parsed.buttons.forEach { button ->
+                        LiquidGlassCapsuleButton(
+                            onClick = { onInvokeIntroButton(button) },
+                            palette = palette
+                        ) {
+                            Text(
+                                text = button.title,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

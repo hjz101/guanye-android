@@ -39,7 +39,8 @@ data class ThemePack(
     val commentBubbleCSS: String? = null,
     val godCommentCSS: String? = null,
     val surfaceTokens: ThemeSurfaceTokens? = null,
-    val bookDetail: BookDetailThemeConfig? = null
+    val bookDetail: BookDetailThemeConfig? = null,
+    val remoteSource: ThemeRemoteSourceMetadata? = null
 ) {
     val resolvedBookDetail: BookDetailThemeConfig
         get() = bookDetail ?: BookDetailThemeConfig.DEFAULT
@@ -237,6 +238,23 @@ data class ThemePack(
             readerPaper = remappedPaper,
             iconOverrides = remappedIcons
         )
+    }
+
+    /**
+     * Remaps every asset slot across the entire theme pack using [resolveRestored], falling back to
+     * [existingLocal]'s matching asset slot when an asset wasn't bundled in the backup (commit `bccaf6d`).
+     */
+    fun remappingAssetFilenamesWithFallback(
+        existingLocal: ThemePack?,
+        pruneEmptyIconOverrides: Boolean = true,
+        resolveRestored: (filename: String, slot: AssetSlot) -> String?
+    ): ThemePack {
+        val existingBySlot: Map<AssetSlot, String> = existingLocal?.assetReferences
+            ?.associate { it.slot to it.filename }
+            .orEmpty()
+        return remappingAssetFilenames(pruneEmptyIconOverrides = pruneEmptyIconOverrides) { filename, slot ->
+            resolveRestored(filename, slot) ?: existingBySlot[slot]
+        }
     }
 
     /** Strips all local file-backed image references while preserving symbol icon overrides. */

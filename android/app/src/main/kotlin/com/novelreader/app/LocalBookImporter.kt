@@ -7,10 +7,14 @@ import com.novelreader.app.core.model.BookEntity
 import com.novelreader.app.core.model.BookSourceType
 import com.novelreader.app.core.model.ChapterEntity
 import com.novelreader.app.core.model.GuanyeDatabase
+import com.novelreader.app.core.model.ReplaceRuleEntity
+import com.novelreader.app.core.reader.EpubExportChapter
 import com.novelreader.app.core.reader.LocalEpubParser
 import com.novelreader.app.core.reader.TxtChapterScanner
 import com.novelreader.app.core.reader.TxtEncodingSniffer
+import com.novelreader.app.core.reader.TxtToEpubConverter
 import com.novelreader.app.core.reader.media.LocalCbzParser
+import com.novelreader.app.core.reader.media.LocalMobiParser
 import com.novelreader.app.core.reader.media.LocalPdfEngine
 import com.novelreader.app.core.theme.CustomFontRegistry
 import com.novelreader.app.core.theme.ExternalThemeImportAdapter
@@ -22,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.util.UUID
 
 /**
@@ -74,12 +79,52 @@ class LocalBookImporter(
 
     suspend fun importBookFromFile(sourceFile: File, displayName: String): BookEntity =
         withContext(Dispatchers.IO) {
+            val fileHash = computeFileSha256Hex(sourceFile)
+            if (fileHash != null) {
+                val existing = database.bookDao().findByContentFileHash(fileHash)
+                if (existing != null && existing.isInBookshelf) {
+                    return@withContext existing
+                }
+            }
+
             val lower = displayName.lowercase()
             val bookId = UUID.randomUUID().toString()
             val bookDir = File(booksRootDir, bookId).apply { mkdirs() }
             val fallbackTitle = displayName.substringBeforeLast('.').ifBlank { "未命名书籍" }
 
             when {
+                lower.endsWith(".mobi") || lower.endsWith(".azw3") || lower.endsWith(".azw") || lower.endsWith(".prc") -> {
+                    val parsed = LocalMobiParser.parseFile(sourceFile)
+                    val coverRel = parsed.coverBytes?.takeIf { it.isNotEmpty() }?.let { bytes ->
+                        val coverFile = File(bookDir, "cover.jpg")
+                        coverFile.writeBytes(bytes)
+                        coverFile.name
+                    }
+                    val book = BookEntity(
+                        id = bookId,
+                        title = parsed.title.ifBlank { fallbackTitle },
+                        author = parsed.author.ifBlank { "未知作者" },
+                        intro = parsed.intro,
+                        sourceTypeRaw = BookSourceType.LOCAL_MOBI.rawValue,
+                        sourceIdentifier = bookId,
+                        bookURL = displayName,
+                        coverLocalPath = coverRel,
+                        totalChapters = parsed.chapters.size,
+                        contentFileHash = parsed.sha256Hash.ifBlank { fileHash }
+                    )
+                    val chapters = parsed.chapters.map { ch ->
+                        ChapterEntity(
+                            bookId = bookId,
+                            index = ch.index,
+                            title = ch.title,
+                            cachedContent = ch.content
+                        )
+                    }
+                    database.bookDao().upsert(book)
+                    database.chapterDao().upsertAll(chapters)
+                    book
+                }
+
                 lower.endsWith(".cbz") || lower.endsWith(".zip") -> {
                     val cbzDir = File(bookDir, "cbz")
                     val parsed = LocalCbzParser.extractAndParse(
@@ -95,7 +140,8 @@ class LocalBookImporter(
                         sourceIdentifier = bookId,
                         bookURL = displayName,
                         coverLocalPath = parsed.coverRelativePath?.let { "cbz/$it" },
-                        totalChapters = parsed.chapters.size
+                        totalChapters = parsed.chapters.size,
+                        contentFileHash = fileHash
                     )
                     val chapters = parsed.chapters.map { meta ->
                         ChapterEntity(
@@ -122,7 +168,8 @@ class LocalBookImporter(
                         sourceTypeRaw = BookSourceType.LOCAL_PDF.rawValue,
                         sourceIdentifier = bookId,
                         bookURL = displayName,
-                        totalChapters = pageCount
+                        totalChapters = pageCount,
+                        contentFileHash = fileHash
                     )
                     val chapters = (0 until pageCount).map { pageIdx ->
                         ChapterEntity(
@@ -148,7 +195,8 @@ class LocalBookImporter(
                         sourceTypeRaw = BookSourceType.LOCAL_AUDIO.rawValue,
                         sourceIdentifier = bookId,
                         bookURL = audioTarget.absolutePath,
-                        totalChapters = 1
+                        totalChapters = 1,
+                        contentFileHash = fileHash
                     )
                     val chapter = ChapterEntity(
                         bookId = bookId,
@@ -177,7 +225,8 @@ class LocalBookImporter(
                         sourceIdentifier = bookId,
                         bookURL = displayName,
                         coverLocalPath = parsed.coverRelativePath?.let { "epub/$it" },
-                        totalChapters = parsed.chapters.size
+                        totalChapters = parsed.chapters.size,
+                        contentFileHash = fileHash
                     )
                     val chapters = parsed.chapters.map { meta ->
                         ChapterEntity(
@@ -205,7 +254,8 @@ class LocalBookImporter(
                         sourceTypeRaw = BookSourceType.LOCAL_TXT.rawValue,
                         sourceIdentifier = bookId,
                         bookURL = displayName,
-                        totalChapters = scanned.size
+                        totalChapters = scanned.size,
+                        contentFileHash = fileHash
                     )
                     val chapters = scanned.map { meta ->
                         ChapterEntity(
@@ -222,6 +272,31 @@ class LocalBookImporter(
                 }
             }
         }
+
+    suspend fun convertTxtBookToEpub(
+        book: BookEntity,
+        replaceRules: List<ReplaceRuleEntity> = emptyList()
+    ): BookEntity = withContext(Dispatchers.IO) {
+        val loadedChapters = loadReaderChapters(book)
+        val exportChapters = loadedChapters.map { ch ->
+            EpubExportChapter(index = ch.index, title = ch.title, content = ch.content)
+        }
+        val safeTitle = book.title.ifBlank { "未命名书籍" }
+        val tempFile = File(booksRootDir, "tmp_convert_${UUID.randomUUID()}.epub")
+        try {
+            TxtToEpubConverter.convertToFile(
+                outputFile = tempFile,
+                title = "${safeTitle}（净化版）",
+                author = book.author.ifBlank { "未知作者" },
+                intro = book.intro,
+                chapters = exportChapters,
+                replaceRules = replaceRules.filter { it.isEnabled }.map { it.toSnapshot() }
+            )
+            importBookFromFile(tempFile, "${safeTitle}（净化版）.epub")
+        } finally {
+            tempFile.delete()
+        }
+    }
 
     suspend fun loadReaderChapters(book: BookEntity): List<ReaderChapterItem> = withContext(Dispatchers.IO) {
         val chapters = database.chapterDao().getChaptersForBook(book.id)
@@ -305,6 +380,22 @@ class LocalBookImporter(
             target.outputStream().use { output -> input.copyTo(output) }
         } ?: throw IllegalArgumentException("无法读取所选文件：$displayName")
         return target
+    }
+
+    private fun computeFileSha256Hex(file: File): String? {
+        if (!file.isFile) return null
+        return runCatching {
+            val md = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(16 * 1024)
+            file.inputStream().use { input ->
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n <= 0) break
+                    md.update(buffer, 0, n)
+                }
+            }
+            md.digest().joinToString("") { "%02x".format(it) }
+        }.getOrNull()
     }
 
     private fun isZipHeader(file: File): Boolean {

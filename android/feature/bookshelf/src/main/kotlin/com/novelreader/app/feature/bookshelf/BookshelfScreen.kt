@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.sp
 import com.novelreader.app.core.model.BookEntity
 import com.novelreader.app.core.model.BookMediaCategory
 import com.novelreader.app.core.model.BookReadingStatus
+import com.novelreader.app.core.model.BookSourceType
 import com.novelreader.app.core.theme.AppSkinPalette
 import com.novelreader.app.core.theme.LocalAppSkinPalette
 import com.novelreader.app.core.uiglass.AdaptiveLayoutMetrics
@@ -116,6 +117,8 @@ fun BookshelfScreen(
     onOpenAudioPlayer: (BookEntity) -> Unit = {},
     onStartMangaOfflineCache: (BookEntity) -> Unit = {},
     onExportBookNotes: (BookEntity) -> Unit = {},
+    onConvertTxtToEpub: (BookEntity) -> Unit = {},
+    onOpenTxtRepair: (BookEntity) -> Unit = {},
     radarState: BookshelfRadarUiState = BookshelfRadarUiState(),
     onStartRadar: () -> Unit = {},
     onCancelRadar: () -> Unit = {},
@@ -192,6 +195,14 @@ fun BookshelfScreen(
             holder.dismissActionSheet()
             onExportBookNotes(book)
         },
+        onConvertTxtToEpub = { book ->
+            holder.dismissActionSheet()
+            onConvertTxtToEpub(book)
+        },
+        onOpenTxtRepair = { book ->
+            holder.dismissActionSheet()
+            onOpenTxtRepair(book)
+        },
         radarState = radarState,
         onStartRadar = onStartRadar,
         onCancelRadar = onCancelRadar,
@@ -261,6 +272,8 @@ fun BookshelfScreen(
     onOpenAudioPlayer: (BookEntity) -> Unit = {},
     onStartMangaOfflineCache: (BookEntity) -> Unit = {},
     onExportBookNotes: (BookEntity) -> Unit = {},
+    onConvertTxtToEpub: (BookEntity) -> Unit = {},
+    onOpenTxtRepair: (BookEntity) -> Unit = {},
     radarState: BookshelfRadarUiState = BookshelfRadarUiState(),
     onStartRadar: () -> Unit = {},
     onCancelRadar: () -> Unit = {},
@@ -544,6 +557,8 @@ fun BookshelfScreen(
                     onOpenAudioPlayer = { onOpenAudioPlayer(targetBook) },
                     onStartMangaOfflineCache = { onStartMangaOfflineCache(targetBook) },
                     onExportBookNotes = { onExportBookNotes(targetBook) },
+                    onConvertTxtToEpub = { onConvertTxtToEpub(targetBook) },
+                    onOpenTxtRepair = { onOpenTxtRepair(targetBook) },
                     onTogglePin = { onTogglePin(targetBook) },
                     onChangeStatus = { status -> onChangeReadingStatus(targetBook, status) },
                     onDelete = { onDeleteBook(targetBook) },
@@ -1497,7 +1512,7 @@ private fun BookshelfEmptyCard(
             )
             Text(
                 text = if (selectedCategory == null) {
-                    "导入本地 TXT / EPUB 电子书，或在发现页订阅书源开始阅读。"
+                    "导入本地 TXT / EPUB / MOBI / AZW3 电子书，或在发现页订阅书源开始阅读。"
                 } else {
                     "当前分类下还没有书籍，可切换回全部或导入新书。"
                 },
@@ -1513,7 +1528,7 @@ private fun BookshelfEmptyCard(
                 }
                 LiquidGlassProminentButton(onClick = onImportLocalBook, palette = palette) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Text("导入 TXT / EPUB")
+                    Text("导入本地电子书")
                 }
             }
         }
@@ -1527,6 +1542,8 @@ private fun BookActionSheetContent(
     onOpenAudioPlayer: () -> Unit,
     onStartMangaOfflineCache: () -> Unit,
     onExportBookNotes: () -> Unit,
+    onConvertTxtToEpub: () -> Unit,
+    onOpenTxtRepair: () -> Unit,
     onTogglePin: () -> Unit,
     onChangeStatus: (BookReadingStatus) -> Unit,
     onDelete: () -> Unit,
@@ -1635,6 +1652,16 @@ private fun BookActionSheetContent(
                 LiquidGlassCapsuleButton(onClick = onStartMangaOfflineCache, palette = palette) {
                     Icon(Icons.Rounded.Build, contentDescription = null, modifier = Modifier.size(16.dp))
                     Text("漫画离线缓存", fontSize = 12.sp)
+                }
+            }
+            if (book.sourceType == BookSourceType.LOCAL_TXT) {
+                LiquidGlassCapsuleButton(onClick = onConvertTxtToEpub, palette = palette) {
+                    Icon(Icons.Rounded.Build, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text("净化转为 EPUB", fontSize = 12.sp)
+                }
+                LiquidGlassCapsuleButton(onClick = onOpenTxtRepair, palette = palette) {
+                    Icon(Icons.Rounded.Build, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text("TXT 编码与分章修复", fontSize = 12.sp)
                 }
             }
             LiquidGlassCapsuleButton(onClick = onExportBookNotes, palette = palette) {

@@ -22,6 +22,9 @@ import com.novelreader.app.core.reader.InBookSearchHit
 import com.novelreader.app.core.reader.InlineTextCorrectionHelper
 import com.novelreader.app.core.reader.PageSlice
 import com.novelreader.app.core.reader.PageTurnMode
+import com.novelreader.app.core.reader.ParagraphFingerprintMatcher
+import com.novelreader.app.core.reader.ReaderJumpHistoryStack
+import com.novelreader.app.core.reader.ReaderJumpOrigin
 import com.novelreader.app.core.reader.ReaderTextMeasurer
 import com.novelreader.app.core.reader.ReaderTheme
 import com.novelreader.app.core.reader.ReaderTypographyConfig
@@ -109,7 +112,9 @@ enum class ReaderSheetMode {
     AI_COMPANION,
     CHARACTER_GRAPH,
     FORESHADOWING,
-    WORLDBUILDING
+    WORLDBUILDING,
+    TTS_PRONUNCIATION,
+    AI_PODCAST
 }
 
 data class ReaderUiState(
@@ -167,7 +172,12 @@ data class ReaderUiState(
     // Long-press paragraph action dock & highlight state
     val selectedParagraphExcerpt: String? = null,
     val selectedParagraphHighlightHex: String? = null,
-    val paragraphHighlights: Map<String, String> = emptyMap()
+    val paragraphHighlights: Map<String, String> = emptyMap(),
+    // v0.3.21 Jump-back history stack, swipe-up-to-exit, and AI Mascot Orb state
+    val jumpHistoryOrigin: ReaderJumpOrigin? = null,
+    val jumpHistoryDepth: Int = 0,
+    val swipeUpToExitEnabled: Boolean = false,
+    val aiMascotOrbEnabled: Boolean = true
 ) {
     val currentPageSlice: PageSlice?
         get() = pages.getOrNull(currentPageIndex)
@@ -295,6 +305,7 @@ class ReaderController(
 
     private var pendingTargetCharOffset: Int = 0
     private var pendingGoToLastPage: Boolean = false
+    private val jumpHistoryStack = ReaderJumpHistoryStack(maxDepth = 16)
 
     private val _state = MutableStateFlow(
         ReaderUiState(
@@ -1208,25 +1219,70 @@ class ReaderController(
         return false
     }
 
-    fun jumpToChapter(chapterIndex: Int, charOffset: Int = 0) {
-        val chapters = _state.value.chapters
+    fun jumpToChapter(chapterIndex: Int, charOffset: Int = 0, recordJumpHistory: Boolean = true) {
+        val cur = _state.value
+        val chapters = cur.chapters
         if (chapterIndex !in chapters.indices) return
+        if (recordJumpHistory && kotlin.math.abs(chapterIndex - cur.currentChapterIndex) > 1) {
+            jumpHistoryStack.push(
+                ReaderJumpOrigin(
+                    chapterIndex = cur.currentChapterIndex,
+                    charOffset = cur.currentCharOffset,
+                    chapterTitle = cur.currentChapterTitle,
+                    reason = "非顺序跳转"
+                )
+            )
+        }
         loadChapterInternal(
             chapterIndex = chapterIndex,
             targetCharOffset = charOffset.coerceAtLeast(0),
             goToLastPage = false,
             recordTransition = false,
             origin = NormalizedPoint(0.5f, 0.5f),
-            isForward = chapterIndex >= _state.value.currentChapterIndex
+            isForward = chapterIndex >= cur.currentChapterIndex
         )
         _state.update {
             it.copy(
                 activeSheet = ReaderSheetMode.NONE,
                 isHudVisible = false,
                 selectedParagraphExcerpt = null,
-                selectedParagraphHighlightHex = null
+                selectedParagraphHighlightHex = null,
+                jumpHistoryOrigin = jumpHistoryStack.latest,
+                jumpHistoryDepth = jumpHistoryStack.depth
             )
         }
+    }
+
+    fun jumpBackToPreviousOrigin(): Boolean {
+        val origin = jumpHistoryStack.pop() ?: return false
+        jumpToChapter(origin.chapterIndex, origin.charOffset, recordJumpHistory = false)
+        _state.update {
+            it.copy(
+                jumpHistoryOrigin = jumpHistoryStack.latest,
+                jumpHistoryDepth = jumpHistoryStack.depth,
+                statusBannerMessage = "已返回原位：${origin.chapterTitle.ifBlank { "第 ${origin.chapterIndex + 1} 章" }}"
+            )
+        }
+        return true
+    }
+
+    fun clearJumpHistory() {
+        jumpHistoryStack.clear()
+        _state.update { it.copy(jumpHistoryOrigin = null, jumpHistoryDepth = 0) }
+    }
+
+    fun setSwipeUpToExitEnabled(enabled: Boolean) {
+        _state.update { it.copy(swipeUpToExitEnabled = enabled) }
+    }
+
+    fun setAiMascotOrbEnabled(enabled: Boolean) {
+        _state.update { it.copy(aiMascotOrbEnabled = enabled) }
+    }
+
+    fun alignOffsetInNewSourceText(newChapterText: String): Int {
+        val cur = _state.value
+        val anchor = ParagraphFingerprintMatcher.extractAnchorSnippet(cur.currentChapterText, cur.currentCharOffset)
+        return ParagraphFingerprintMatcher.bestCharOffset(anchor, newChapterText) ?: cur.currentCharOffset
     }
 
     fun jumpToPage(pageIndex: Int) {

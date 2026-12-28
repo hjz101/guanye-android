@@ -32,7 +32,17 @@ data class LocalSyncSnapshot(
     val foreshadowing: List<ForeshadowingBackupDto> = emptyList(),
     val worldbuilding: List<WorldbuildingBackupDto> = emptyList(),
     val collections: List<BookCollectionBackupDto> = emptyList(),
-    val fattenGoals: Map<String, Int> = emptyMap()
+    val fattenGoals: Map<String, Int> = emptyMap(),
+    val ttsPronunciationRules: List<TtsPronunciationRuleBackupDto> = emptyList(),
+    val ambientSoundPreset: String? = null,
+    val themeHubSources: List<ThemeHubSourceBackupDto> = emptyList()
+)
+
+data class PreparedBackupUpload(
+    val payload: NovelReaderBackupPayload,
+    val contentHash: String,
+    val isChanged: Boolean,
+    val mode: BackupSyncMode
 )
 
 data class MergedSyncResult(
@@ -227,7 +237,12 @@ object WebDAVSyncMerger {
             localState.collections.isNotEmpty() ||
                 localState.fattenGoals.isNotEmpty()
             )
-        val extendedDto = if (hasPhase4NotesData || hasPhase4ShelfData) {
+        val hasV21ReaderPrefsData = scope.readerPreferences && (
+            localState.ttsPronunciationRules.isNotEmpty() ||
+                !localState.ambientSoundPreset.isNullOrBlank()
+            )
+        val hasV21ThemesData = scope.themes && localState.themeHubSources.isNotEmpty()
+        val extendedDto = if (hasPhase4NotesData || hasPhase4ShelfData || hasV21ReaderPrefsData || hasV21ThemesData) {
             ExtendedUserBackupDto(
                 vocabularyEntries = if (scope.notesAndStudy) localState.vocabularyEntries.takeIf { it.isNotEmpty() } else null,
                 chapterStudyNotesData = if (scope.notesAndStudy) {
@@ -241,7 +256,10 @@ object WebDAVSyncMerger {
                 foreshadowing = if (scope.notesAndStudy) localState.foreshadowing.takeIf { it.isNotEmpty() } else null,
                 worldbuilding = if (scope.notesAndStudy) localState.worldbuilding.takeIf { it.isNotEmpty() } else null,
                 collections = if (scope.booksAndProgress) localState.collections.takeIf { it.isNotEmpty() } else null,
-                fattenGoals = if (scope.booksAndProgress) localState.fattenGoals.takeIf { it.isNotEmpty() } else null
+                fattenGoals = if (scope.booksAndProgress) localState.fattenGoals.takeIf { it.isNotEmpty() } else null,
+                ttsPronunciationRules = if (scope.readerPreferences) localState.ttsPronunciationRules.takeIf { it.isNotEmpty() } else null,
+                ambientSoundPreset = if (scope.readerPreferences) localState.ambientSoundPreset?.takeIf { it.isNotBlank() } else null,
+                themeHubSources = if (scope.themes) localState.themeHubSources.takeIf { it.isNotEmpty() } else null
             )
         } else {
             null
@@ -259,6 +277,57 @@ object WebDAVSyncMerger {
             pendingTXTRecoveries = if (scope.booksAndProgress) localState.pendingTxtRecoveries else emptyList(),
             preferences = preferencesDto,
             extendedData = extendedDto
+        )
+    }
+
+    /**
+     * Prepares an upload payload honoring [mode] (`INCREMENTAL_LOCAL_WINS` vs `MERGE_RESTORE`),
+     * preserving unchecked categories from [existingRemote] (`e7b8d67`), and computing a deterministic
+     * content hash (`06d5e91`) so callers can skip redundant uploads when `isChanged == false`.
+     */
+    fun prepareUploadPayload(
+        localState: LocalSyncSnapshot,
+        existingRemote: NovelReaderBackupPayload? = null,
+        localTxtIdentities: Map<String, TxtDirectoryIdentityDto> = emptyMap(),
+        localChaptersByBookId: Map<String, List<ChapterBackupDto>> = emptyMap(),
+        scope: WebDAVBackupScope = WebDAVBackupScope.ALL,
+        mode: BackupSyncMode = BackupSyncMode.INCREMENTAL_LOCAL_WINS,
+        lastUploadedHash: String? = null,
+        exportedAtIso8601: String = Instant.now().toString()
+    ): PreparedBackupUpload {
+        val effectiveState = when {
+            mode == BackupSyncMode.MERGE_RESTORE && existingRemote != null -> {
+                mergeRestore(
+                    localState = localState,
+                    remote = existingRemote,
+                    localTxtIdentities = localTxtIdentities,
+                    scope = scope
+                ).state
+            }
+            else -> localState
+        }
+
+        val rawLocalPayload = buildPayload(
+            localState = effectiveState,
+            localTxtIdentities = localTxtIdentities,
+            localChaptersByBookId = localChaptersByBookId,
+            scope = scope,
+            exportedAtIso8601 = exportedAtIso8601
+        )
+
+        val finalPayload = if (existingRemote != null && !scope.isFullSnapshot) {
+            rawLocalPayload.preservingUnselectedCategories(fromRemote = existingRemote, scope = scope)
+        } else {
+            rawLocalPayload
+        }
+
+        val hash = finalPayload.normalizedContentHash()
+        val changed = lastUploadedHash == null || !lastUploadedHash.equals(hash, ignoreCase = true)
+        return PreparedBackupUpload(
+            payload = finalPayload,
+            contentHash = hash,
+            isChanged = changed,
+            mode = mode
         )
     }
 
@@ -314,7 +383,8 @@ object WebDAVSyncMerger {
         localState: LocalSyncSnapshot,
         remote: NovelReaderBackupPayload,
         localTxtIdentities: Map<String, TxtDirectoryIdentityDto> = emptyMap(),
-        scope: WebDAVBackupScope = WebDAVBackupScope.ALL
+        scope: WebDAVBackupScope = WebDAVBackupScope.ALL,
+        resolveRestoredThemeAsset: (filename: String, slot: ThemePack.AssetSlot) -> String? = { filename, _ -> filename }
     ): MergedSyncResult {
         remote.validateVersion()
 
@@ -571,11 +641,33 @@ object WebDAVSyncMerger {
         var activePackId = localState.activeThemePackId
         var readerPackId = localState.readerThemePackId
         if (scope.themes && remote.themes != null) {
-            val existingPackIds = mergedThemes.mapTo(HashSet()) { it.id }
-            for (pack in remote.themes.customPacks) {
-                if (!pack.isBuiltIn && existingPackIds.add(pack.id)) {
-                    mergedThemes.add(pack.normalized().copy(isBuiltIn = false))
+            val existingById = mergedThemes.associateBy { it.id }
+            for (rawPack in remote.themes.customPacks) {
+                if (rawPack.isBuiltIn) continue
+                val existingLocal = existingById[rawPack.id]
+                // Remap ALL theme asset slots via ThemePack.remappingAssetFilenames (matches iOS commit `bccaf6d`).
+                val existingBySlot = existingLocal?.assetReferences
+                    ?.associate { it.slot to it.filename }
+                    .orEmpty()
+                val remappedPack = rawPack
+                    .remappingAssetFilenames(pruneEmptyIconOverrides = true) { filename, slot ->
+                        resolveRestoredThemeAsset(filename, slot) ?: existingBySlot[slot]
+                    }
+                    .normalized()
+                    .copy(isBuiltIn = false)
+
+                if (existingLocal == null) {
+                    mergedThemes.add(remappedPack)
                     themesMerged += 1
+                } else {
+                    val idx = mergedThemes.indexOfFirst { it.id == remappedPack.id }
+                    if (idx >= 0) {
+                        // Preserve local pack metadata while healing any missing local slots from restored assets
+                        val healedLocal = existingLocal.remappingAssetFilenames(pruneEmptyIconOverrides = false) { filename, slot ->
+                            resolveRestoredThemeAsset(filename, slot) ?: filename
+                        }
+                        mergedThemes[idx] = healedLocal
+                    }
                 }
             }
             remote.themes.bookThemeBindings?.forEach { (bookId, packId) ->
@@ -694,6 +786,40 @@ object WebDAVSyncMerger {
             }
         }
 
+        val mergedTtsRules = localState.ttsPronunciationRules.toMutableList()
+        var mergedAmbientPreset = localState.ambientSoundPreset
+        val mergedThemeHubSources = localState.themeHubSources.toMutableList()
+        if (remote.extendedData != null) {
+            if (scope.readerPreferences) {
+                val existingRuleIds = mergedTtsRules.mapTo(HashSet()) { it.id.lowercase() }
+                val existingRuleKeys = mergedTtsRules.mapTo(HashSet()) { "${it.pattern}|${it.bookId.orEmpty().lowercase()}" }
+                for (rule in remote.extendedData.ttsPronunciationRules.orEmpty()) {
+                    val mappedBookId = rule.bookId?.let { id -> bookIdMap[id.lowercase()] ?: id }
+                    val key = "${rule.pattern}|${mappedBookId.orEmpty().lowercase()}"
+                    if (existingRuleIds.add(rule.id.lowercase()) && existingRuleKeys.add(key)) {
+                        mergedTtsRules.add(rule.copy(bookId = mappedBookId))
+                    }
+                }
+                if (mergedAmbientPreset.isNullOrBlank() && !remote.extendedData.ambientSoundPreset.isNullOrBlank()) {
+                    mergedAmbientPreset = remote.extendedData.ambientSoundPreset
+                }
+            }
+            if (scope.themes) {
+                val incomingHubSources = buildList {
+                    addAll(remote.extendedData.themeHubSources.orEmpty())
+                    remote.extendedData.themeStoreSources?.customSources?.let { addAll(it) }
+                }
+                val existingHubIds = mergedThemeHubSources.mapTo(HashSet()) { it.id.lowercase() }
+                val existingHubUrls = mergedThemeHubSources.mapTo(HashSet()) { it.baseUrl.trim().trimEnd('/').lowercase() }
+                for (src in incomingHubSources) {
+                    val normalizedUrl = src.baseUrl.trim().trimEnd('/').lowercase()
+                    if (existingHubIds.add(src.id.lowercase()) && existingHubUrls.add(normalizedUrl)) {
+                        mergedThemeHubSources.add(src)
+                    }
+                }
+            }
+        }
+
         val nextState = localState.copy(
             books = mergedBooks,
             bookmarks = mergedBookmarks,
@@ -714,7 +840,10 @@ object WebDAVSyncMerger {
             foreshadowing = mergedForeshadowing,
             worldbuilding = mergedWorldbuilding,
             collections = mergedCollections,
-            fattenGoals = mergedFattenGoals
+            fattenGoals = mergedFattenGoals,
+            ttsPronunciationRules = mergedTtsRules,
+            ambientSoundPreset = mergedAmbientPreset,
+            themeHubSources = mergedThemeHubSources
         )
 
         return MergedSyncResult(

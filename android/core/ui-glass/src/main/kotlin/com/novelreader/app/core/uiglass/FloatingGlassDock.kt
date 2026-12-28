@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Search
@@ -74,22 +75,34 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Fixed 4+1 root tabs matching `MainTabView.RootTab` (NO 3+1 toggle on Android).
- * Primary dock pill holds the 4 tabs (`书架`, `发现`, `手账`, `设置`); `搜索` is the detached
- * circular Liquid Glass Search orb.
+ * Fixed 5+1 root tabs matching iOS v0.3.21 `MainTabView.RootTab`.
+ * Primary dock pill holds the 5 tabs (`书架`, `发现`, `伴读`, `手账`, `设置`);
+ * `搜索` is the detached circular Liquid Glass Search orb (`+1`).
  */
 enum class RootTab(val rawValue: String, val title: String) {
     BOOKSHELF("bookshelf", "书架"),
     DISCOVER("discover", "发现"),
+    AI_COMPANION("aiCompanion", "伴读"),
     JOURNAL("journal", "手账"),
     SETTINGS("settings", "设置"),
     SEARCH("search", "搜索");
 
+    /** Order index inside the 5-tab primary pill (`0..4`), or `null` for the detached Search orb. */
+    val primaryOrderIndex: Int?
+        get() = when (this) {
+            BOOKSHELF -> 0
+            DISCOVER -> 1
+            AI_COMPANION -> 2
+            JOURNAL -> 3
+            SETTINGS -> 4
+            SEARCH -> null
+        }
+
     companion object {
         /**
-         * Strictly fixed 4 primary tabs for the main Liquid Glass pill.
+         * Strictly fixed 5 primary tabs for the main Liquid Glass pill (iOS v0.3.21 5+1 layout).
          */
-        val primaryTabs: List<RootTab> = listOf(BOOKSHELF, DISCOVER, JOURNAL, SETTINGS)
+        val primaryTabs: List<RootTab> = listOf(BOOKSHELF, DISCOVER, AI_COMPANION, JOURNAL, SETTINGS)
     }
 }
 
@@ -364,167 +377,176 @@ fun FloatingGlassDock(
     val swipeThresholdPx = with(density) { 14.dp.toPx() }
     val activePillColor = palette.inkPrimary.copy(alpha = if (palette.isDarkAppearance) 0.14f else 0.08f)
 
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .pointerInput(dockVisibility, swipeThresholdPx) {
-                var dragAccumY = 0f
-                detectVerticalDragGestures(
-                    onDragStart = { dragAccumY = 0f },
-                    onVerticalDrag = { _, dragAmount -> dragAccumY += dragAmount },
-                    onDragEnd = {
-                        if (abs(dragAccumY) >= swipeThresholdPx) {
-                            if (dragAccumY < -swipeThresholdPx) {
-                                dockVisibility.setCollapsed(true)
-                            } else if (dragAccumY > swipeThresholdPx) {
-                                dockVisibility.setCollapsed(false)
-                            }
-                        }
-                        dragAccumY = 0f
-                    }
-                )
-            },
-        horizontalArrangement = if (collapsed) {
-            Arrangement.SpaceBetween
-        } else {
-            Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
-        },
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // Main 4-tab Liquid Glass pill (morphs to single active tab when collapsed)
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val compactWidth = maxWidth < 390.dp
+        val tabItemWidth = if (compactWidth) 49.dp else 56.dp
+        val searchOrbSize = if (compactWidth) 52.dp else 56.dp
+        val pillInnerPadding = if (compactWidth) 3.dp else 4.dp
+        val dockGap = if (compactWidth) 8.dp else 10.dp
+
         Row(
             modifier = Modifier
-                .liquidGlassSurface(palette = palette, shape = CapsuleShape, interactive = true)
-                .padding(4.dp)
-                .animateContentSize(animationSpec = DockVisibilityStore.morphSpringSpec()),
+                .fillMaxWidth()
+                .pointerInput(dockVisibility, swipeThresholdPx) {
+                    var dragAccumY = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = { dragAccumY = 0f },
+                        onVerticalDrag = { _, dragAmount -> dragAccumY += dragAmount },
+                        onDragEnd = {
+                            if (abs(dragAccumY) >= swipeThresholdPx) {
+                                if (dragAccumY < -swipeThresholdPx) {
+                                    dockVisibility.setCollapsed(true)
+                                } else if (dragAccumY > swipeThresholdPx) {
+                                    dockVisibility.setCollapsed(false)
+                                }
+                            }
+                            dragAccumY = 0f
+                        }
+                    )
+                },
+            horizontalArrangement = if (collapsed) {
+                Arrangement.SpaceBetween
+            } else {
+                Arrangement.spacedBy(dockGap, Alignment.CenterHorizontally)
+            },
             verticalAlignment = Alignment.CenterVertically
         ) {
-            displayedTabs.forEach { tab ->
-                val isSelected = selectedTab == tab
-                val fgColor by animateColorAsState(
-                    targetValue = if (isSelected) palette.accent else palette.inkPrimary,
-                    animationSpec = DockVisibilityStore.morphSpringSpec(),
-                    label = "DockTabFg"
-                )
-                val accessibilityText = if (collapsed) {
-                    "展开底部导航栏，当前${tab.title}"
-                } else {
-                    tab.title
-                }
-                val tabInteraction = remember { MutableInteractionSource() }
-
-                Box(
-                    modifier = Modifier
-                        .clip(CapsuleShape)
-                        .then(
-                            if (!collapsed && isSelected) {
-                                Modifier.background(activePillColor, CapsuleShape)
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .semantics {
-                            role = Role.Tab
-                            selected = isSelected
-                            contentDescription = accessibilityText
-                        }
-                        .clickable(
-                            interactionSource = tabInteraction,
-                            indication = null
-                        ) {
-                            if (collapsed) {
-                                dockVisibility.setCollapsed(false)
-                            }
-                            onSelectTab(tab)
-                        }
-                        .then(
-                            if (collapsed) {
-                                Modifier
-                                    .height(50.dp)
-                                    .padding(horizontal = 16.dp)
-                            } else {
-                                Modifier
-                                    .width(60.dp)
-                                    .height(50.dp)
-                            }
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (collapsed) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(7.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            iconContent(tab, isSelected)
-                            Text(
-                                text = tab.title,
-                                color = fgColor,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+            // Main 5-tab Liquid Glass pill (morphs to single active tab when collapsed)
+            Row(
+                modifier = Modifier
+                    .liquidGlassSurface(palette = palette, shape = CapsuleShape, interactive = true)
+                    .padding(pillInnerPadding)
+                    .animateContentSize(animationSpec = DockVisibilityStore.morphSpringSpec()),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                displayedTabs.forEach { tab ->
+                    val isSelected = selectedTab == tab
+                    val fgColor by animateColorAsState(
+                        targetValue = if (isSelected) palette.accent else palette.inkPrimary,
+                        animationSpec = DockVisibilityStore.morphSpringSpec(),
+                        label = "DockTabFg"
+                    )
+                    val accessibilityText = if (collapsed) {
+                        "展开底部导航栏，当前${tab.title}"
                     } else {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
-                        ) {
-                            Box(
-                                modifier = Modifier.height(26.dp),
-                                contentAlignment = Alignment.Center
+                        tab.title
+                    }
+                    val tabInteraction = remember { MutableInteractionSource() }
+
+                    Box(
+                        modifier = Modifier
+                            .clip(CapsuleShape)
+                            .then(
+                                if (!collapsed && isSelected) {
+                                    Modifier.background(activePillColor, CapsuleShape)
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .semantics {
+                                role = Role.Tab
+                                selected = isSelected
+                                contentDescription = accessibilityText
+                            }
+                            .clickable(
+                                interactionSource = tabInteraction,
+                                indication = null
+                            ) {
+                                if (collapsed) {
+                                    dockVisibility.setCollapsed(false)
+                                }
+                                onSelectTab(tab)
+                            }
+                            .then(
+                                if (collapsed) {
+                                    Modifier
+                                        .height(50.dp)
+                                        .padding(horizontal = 16.dp)
+                                } else {
+                                    Modifier
+                                        .width(tabItemWidth)
+                                        .height(50.dp)
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (collapsed) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 iconContent(tab, isSelected)
+                                Text(
+                                    text = tab.title,
+                                    color = fgColor,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-                            Text(
-                                text = tab.title,
-                                color = fgColor,
-                                fontSize = 10.sp,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        } else {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
+                            ) {
+                                Box(
+                                    modifier = Modifier.height(25.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    iconContent(tab, isSelected)
+                                }
+                                Text(
+                                    text = tab.title,
+                                    color = fgColor,
+                                    fontSize = if (compactWidth) 9.5.sp else 10.sp,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Clip
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
 
-        if (collapsed) {
-            Spacer(modifier = Modifier.weight(1f))
-        }
+            if (collapsed) {
+                Spacer(modifier = Modifier.weight(1f))
+            }
 
-        // Detached circular Liquid Glass Search orb (+1)
-        val searchSelected = selectedTab == RootTab.SEARCH
-        val searchInteraction = remember { MutableInteractionSource() }
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .liquidGlassSurface(palette = palette, shape = CircleShape, interactive = true)
-                .then(
-                    if (searchSelected) {
-                        Modifier.background(palette.accent.copy(alpha = 0.14f), CircleShape)
-                    } else {
-                        Modifier
+            // Detached circular Liquid Glass Search orb (+1)
+            val searchSelected = selectedTab == RootTab.SEARCH
+            val searchInteraction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .size(searchOrbSize)
+                    .liquidGlassSurface(palette = palette, shape = CircleShape, interactive = true)
+                    .then(
+                        if (searchSelected) {
+                            Modifier.background(palette.accent.copy(alpha = 0.14f), CircleShape)
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .semantics {
+                        role = Role.Tab
+                        selected = searchSelected
+                        contentDescription = RootTab.SEARCH.title
                     }
-                )
-                .semantics {
-                    role = Role.Tab
-                    selected = searchSelected
-                    contentDescription = RootTab.SEARCH.title
-                }
-                .clickable(
-                    interactionSource = searchInteraction,
-                    indication = null
-                ) {
-                    if (collapsed) {
-                        dockVisibility.setCollapsed(false)
-                    }
-                    onSelectSearch()
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            iconContent(RootTab.SEARCH, searchSelected)
+                    .clickable(
+                        interactionSource = searchInteraction,
+                        indication = null
+                    ) {
+                        if (collapsed) {
+                            dockVisibility.setCollapsed(false)
+                        }
+                        onSelectSearch()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                iconContent(RootTab.SEARCH, searchSelected)
+            }
         }
     }
 }
@@ -735,7 +757,7 @@ fun AdaptiveGlassNavigationScaffold(
 }
 
 /**
- * Default crisp 24dp vector icons for all 5 fixed 4+1 tabs, colored strictly via [AppSkinPalette].
+ * Default crisp 24dp vector icons for all 6 fixed 5+1 tabs, colored strictly via [AppSkinPalette].
  */
 @Composable
 fun DefaultDockTabIcon(
@@ -756,6 +778,7 @@ fun DefaultDockTabIcon(
 private fun defaultDockTabVector(tab: RootTab): ImageVector = when (tab) {
     RootTab.BOOKSHELF -> Icons.AutoMirrored.Rounded.MenuBook
     RootTab.DISCOVER -> Icons.Rounded.Explore
+    RootTab.AI_COMPANION -> Icons.Rounded.AutoAwesome
     RootTab.JOURNAL -> Icons.Rounded.EditNote
     RootTab.SETTINGS -> Icons.Rounded.Settings
     RootTab.SEARCH -> Icons.Rounded.Search

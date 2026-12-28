@@ -26,6 +26,9 @@ interface BookDao {
     @Query("SELECT * FROM books WHERE id = :bookId LIMIT 1")
     fun observeById(bookId: String): Flow<BookEntity?>
 
+    @Query("SELECT * FROM books WHERE contentFileHash = :hash LIMIT 1")
+    suspend fun findByContentFileHash(hash: String): BookEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(book: BookEntity)
 
@@ -300,6 +303,30 @@ interface BookCollectionDao {
     suspend fun deleteById(collectionId: String)
 }
 
+@Dao
+interface TtsPronunciationDao {
+    @Query("SELECT * FROM tts_pronunciation_rules ORDER BY createdAt DESC")
+    fun observeAll(): Flow<List<TtsPronunciationRuleEntity>>
+
+    @Query("SELECT * FROM tts_pronunciation_rules ORDER BY createdAt DESC")
+    suspend fun getAll(): List<TtsPronunciationRuleEntity>
+
+    @Query("SELECT * FROM tts_pronunciation_rules WHERE bookId IS NULL OR bookId = :bookId ORDER BY createdAt DESC")
+    suspend fun getForBook(bookId: String): List<TtsPronunciationRuleEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(rule: TtsPronunciationRuleEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(rules: List<TtsPronunciationRuleEntity>)
+
+    @Query("UPDATE tts_pronunciation_rules SET isEnabled = :enabled WHERE id = :ruleId")
+    suspend fun setEnabled(ruleId: String, enabled: Boolean)
+
+    @Query("DELETE FROM tts_pronunciation_rules WHERE id = :ruleId")
+    suspend fun deleteById(ruleId: String)
+}
+
 @Database(
     entities = [
         BookEntity::class,
@@ -314,9 +341,10 @@ interface BookCollectionDao {
         CharacterEntity::class,
         ForeshadowingEntity::class,
         WorldbuildingEntryEntity::class,
-        BookCollectionEntity::class
+        BookCollectionEntity::class,
+        TtsPronunciationRuleEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class GuanyeDatabase : RoomDatabase() {
@@ -331,6 +359,7 @@ abstract class GuanyeDatabase : RoomDatabase() {
     abstract fun foreshadowingDao(): ForeshadowingDao
     abstract fun worldbuildingDao(): WorldbuildingDao
     abstract fun bookCollectionDao(): BookCollectionDao
+    abstract fun ttsPronunciationDao(): TtsPronunciationDao
 
     @Transaction
     open suspend fun applyDirectoryMerge(result: DirectoryMergeResult) {
@@ -448,5 +477,36 @@ abstract class GuanyeDatabase : RoomDatabase() {
                 )
             }
         }
+
+        val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `books` ADD COLUMN `contentFileHash` TEXT")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_books_contentFileHash` ON `books` (`contentFileHash`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_books_sourceTypeRaw` ON `books` (`sourceTypeRaw`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_books_lastReadAt` ON `books` (`lastReadAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_bookmarks_bookId_chapterIndex` ON `bookmarks` (`bookId`, `chapterIndex`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_book_sources_enabled` ON `book_sources` (`enabled`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_book_sources_updatedAt` ON `book_sources` (`updatedAt`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `tts_pronunciation_rules` (
+                        `id` TEXT NOT NULL,
+                        `source` TEXT NOT NULL,
+                        `spoken` TEXT NOT NULL,
+                        `bookId` TEXT,
+                        `isEnabled` INTEGER NOT NULL,
+                        `note` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tts_pronunciation_rules_bookId` ON `tts_pronunciation_rules` (`bookId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_tts_pronunciation_rules_source` ON `tts_pronunciation_rules` (`source`)")
+            }
+        }
+
+        val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
     }
 }

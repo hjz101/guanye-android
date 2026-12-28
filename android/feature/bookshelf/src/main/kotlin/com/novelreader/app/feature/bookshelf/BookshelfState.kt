@@ -11,15 +11,22 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 /**
- * Returns the compact media-type badge pill label (`漫画` / `听书` / `PDF` / `短剧`) for non-novel
- * formats, or `null` for standard novels so novel covers remain spotless.
+ * Returns the compact media-type badge pill label (`MOBI` / `AZW3` / `漫画` / `听书` / `PDF` / `短剧`)
+ * for specialized formats, or `null` for standard TXT/EPUB/online novels so covers remain spotless.
  */
-fun bookMediaBadgeLabel(book: BookEntity): String? = when {
-    book.sourceType == BookSourceType.LOCAL_PDF -> "PDF"
-    book.isMangaBook -> "漫画"
-    book.isAudioBook -> "听书"
-    book.isVideoBook -> "短剧"
-    else -> null
+fun bookMediaBadgeLabel(book: BookEntity): String? {
+    val lowerUrl = book.bookURL.lowercase()
+    return when {
+        book.sourceType == BookSourceType.LOCAL_PDF -> "PDF"
+        lowerUrl.endsWith(".azw3") -> "AZW3"
+        book.sourceTypeRaw.equals("localMOBI", ignoreCase = true) ||
+            lowerUrl.endsWith(".mobi") ||
+            lowerUrl.endsWith(".prc") -> "MOBI"
+        book.isMangaBook -> "漫画"
+        book.isAudioBook -> "听书"
+        book.isVideoBook -> "短剧"
+        else -> null
+    }
 }
 
 enum class BookshelfLayoutMode(val rawValue: String, val displayName: String) {

@@ -13,6 +13,7 @@ import com.novelreader.app.core.providers.AndroidBackstageWebViewFetcher
 import com.novelreader.app.core.providers.AppDiagnosticLogStore
 import com.novelreader.app.core.providers.BilingualDiskCache
 import com.novelreader.app.core.providers.BilingualTranslatorConfig
+import com.novelreader.app.core.providers.BooklistPlazaService
 import com.novelreader.app.core.providers.BookContentProvider
 import com.novelreader.app.core.providers.BookDescriptor
 import com.novelreader.app.core.providers.BookSourceAiDiagnosticService
@@ -20,6 +21,7 @@ import com.novelreader.app.core.providers.BookshelfUpdateRadarService
 import com.novelreader.app.core.providers.CustomAPIConfig
 import com.novelreader.app.core.providers.CustomAPIProvider
 import com.novelreader.app.core.providers.DiagnosticLogCategory
+import com.novelreader.app.core.providers.GuanyeCloudSpaceService
 import com.novelreader.app.core.providers.LegadoBookSource
 import com.novelreader.app.core.providers.LegadoCookieJar
 import com.novelreader.app.core.providers.LegadoExecutionPool
@@ -35,6 +37,7 @@ import com.novelreader.app.core.providers.SpoilerFreeRecallService
 import com.novelreader.app.core.providers.WiFiTransferServer
 import com.novelreader.app.core.reader.tts.TtsPlaybackController
 import com.novelreader.app.core.sync.AndroidKeystoreCredentialStore
+import com.novelreader.app.core.sync.BackgroundBackupCoordinator
 import com.novelreader.app.core.sync.CredentialStore
 import com.novelreader.app.core.sync.ReadingWidgetSnapshotStore
 import com.novelreader.app.core.sync.WebDAVBackgroundSyncWorker
@@ -45,6 +48,7 @@ import com.novelreader.app.core.theme.ThemeAssetStore
 import com.novelreader.app.core.theme.ThemeLiveBridgeCoordinator
 import com.novelreader.app.core.theme.ThemeLiveBridgeStore
 import com.novelreader.app.core.theme.ThemePack
+import com.novelreader.app.core.theme.ThemeStoreClient
 import com.novelreader.app.feature.bookshelf.WiFiReceivedFileUi
 import com.novelreader.app.feature.bookshelf.WiFiTransferStateHolder
 import com.novelreader.app.feature.settings.AiCompanionSettingsStateHolder
@@ -57,11 +61,26 @@ import com.novelreader.app.feature.settings.TtsSettingsStateHolder
 import com.novelreader.app.feature.settings.WebDAVSettingsStateHolder
 import com.novelreader.app.system.AppLockController
 import com.novelreader.app.system.GuanyeLiveNotificationManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.util.UUID
 
 class GuanyeApp : Application() {
+
+    val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _databaseStartupError = MutableStateFlow<String?>(null)
+    val databaseStartupError: StateFlow<String?> = _databaseStartupError.asStateFlow()
+
+    private val _databaseEpoch = MutableStateFlow(0)
+    val databaseEpoch: StateFlow<Int> = _databaseEpoch.asStateFlow()
 
     lateinit var database: GuanyeDatabase
         private set
@@ -165,24 +184,30 @@ class GuanyeApp : Application() {
     lateinit var liveNotificationManager: GuanyeLiveNotificationManager
         private set
 
+    lateinit var themeStoreClient: ThemeStoreClient
+        private set
+
+    lateinit var cloudSpaceService: GuanyeCloudSpaceService
+        private set
+
+    lateinit var booklistPlazaService: BooklistPlazaService
+        private set
+
+    lateinit var backgroundBackupCoordinator: BackgroundBackupCoordinator
+        private set
+
     override fun onCreate() {
         super.onCreate()
-        database = Room.databaseBuilder(
-            applicationContext,
-            GuanyeDatabase::class.java,
-            GuanyeDatabase.DATABASE_NAME
-        )
-            .addMigrations(
-                GuanyeDatabase.MIGRATION_1_2,
-                GuanyeDatabase.MIGRATION_2_3
-            )
-            .build()
-
         diagnosticLogStore = AppDiagnosticLogStore(maxEntries = 500)
-        diagnosticLogStore.info(DiagnosticLogCategory.SYSTEM, "观页应用初始化完成（v0.3.9 · Zero-GMS）")
+        openDatabaseSafely()
+        diagnosticLogStore.info(DiagnosticLogCategory.SYSTEM, "观页应用初始化完成（v0.3.21 · Zero-GMS）")
 
         themeAssetStore = ThemeAssetStore(File(filesDir, "ThemeAssets"))
         customFontRegistry = CustomFontRegistry(File(filesDir, "Fonts"))
+        themeStoreClient = ThemeStoreClient()
+        cloudSpaceService = GuanyeCloudSpaceService(themeStoreClient = themeStoreClient)
+        booklistPlazaService = BooklistPlazaService(themeStoreClient = themeStoreClient)
+        backgroundBackupCoordinator = BackgroundBackupCoordinator(appScope = appScope)
 
         val bridgeStore = AppThemeLiveBridgeStore(assetStore = themeAssetStore)
         liveBridgeCoordinator = ThemeLiveBridgeCoordinator(bridgeStore)
@@ -379,7 +404,87 @@ class GuanyeApp : Application() {
         return null
     }
 
+    fun rawDatabaseFile(): File = getDatabasePath(GuanyeDatabase.DATABASE_NAME)
+
+    private fun buildRoomDatabase(): GuanyeDatabase =
+        Room.databaseBuilder(
+            applicationContext,
+            GuanyeDatabase::class.java,
+            GuanyeDatabase.DATABASE_NAME
+        )
+            .addMigrations(*GuanyeDatabase.ALL_MIGRATIONS)
+            .build()
+
+    private fun openDatabaseSafely(): Boolean {
+        return runCatching {
+            val db = buildRoomDatabase()
+            db.openHelper.writableDatabase
+            database = db
+            _databaseStartupError.value = null
+            true
+        }.getOrElse { err ->
+            if (!::database.isInitialized) {
+                database = buildRoomDatabase()
+            }
+            val msg = err.message ?: err.javaClass.simpleName
+            _databaseStartupError.value = "数据库打开或迁移失败：$msg"
+            diagnosticLogStore.error(DiagnosticLogCategory.SYSTEM, "数据库启动异常：$msg")
+            false
+        }
+    }
+
+    fun retryOpenDatabase(): Boolean {
+        runCatching { if (::database.isInitialized) database.close() }
+        val ok = openDatabaseSafely()
+        if (ok) {
+            rebindDatabaseDependents()
+        }
+        return ok
+    }
+
+    fun backupAndResetDatabase(): String {
+        runCatching { if (::database.isInitialized) database.close() }
+        val backupDir = File(filesDir, "DatabaseRescueBackups/rescue_${System.currentTimeMillis()}").apply {
+            mkdirs()
+        }
+        val dbFile = rawDatabaseFile()
+        listOf(dbFile, File("${dbFile.path}-wal"), File("${dbFile.path}-shm")).forEach { f ->
+            if (f.isFile) {
+                runCatching { f.copyTo(File(backupDir, f.name), overwrite = true) }
+            }
+        }
+        deleteDatabase(GuanyeDatabase.DATABASE_NAME)
+        val ok = openDatabaseSafely()
+        if (ok) {
+            rebindDatabaseDependents()
+        }
+        return if (ok) {
+            "旧库已备份至 ${backupDir.name} 并重建成功"
+        } else {
+            "重建失败：${_databaseStartupError.value.orEmpty()}"
+        }
+    }
+
+    private fun rebindDatabaseDependents() {
+        localBookImporter = LocalBookImporter(
+            database = database,
+            booksRootDir = File(filesDir, "Books"),
+            themeAssetStore = themeAssetStore,
+            customFontRegistry = customFontRegistry
+        )
+        syncCoordinator = AppSyncCoordinator(
+            context = applicationContext,
+            database = database,
+            credentialStore = credentialStore,
+            themeStudioStateHolder = themeStudioStateHolder
+        )
+        WebDAVBackgroundSyncWorker.registeredHost = syncCoordinator
+        _databaseEpoch.value += 1
+    }
+
     override fun onTerminate() {
+        backgroundBackupCoordinator.cancelActive()
+        appScope.cancel()
         liveBridgeCoordinator.stop()
         wifiTransferServer.stop()
         updateRadarService.cancel()

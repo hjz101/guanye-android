@@ -91,6 +91,10 @@ class LegadoNetworkClient(
         val mergedHeaders = linkedMapOf<String, String>()
         mergedHeaders["User-Agent"] = DEFAULT_USER_AGENT
         parseHeaderJson(sourceHeaderJson).forEach { (k, v) -> mergedHeaders[k] = v }
+        // Legado 3.0 merges JSON `loginHeader` above `source.header` and below per-request options (commit 13b5ef6).
+        if (sourceKey.isNotBlank()) {
+            cookieJar.getLoginHeaderMap(sourceKey).forEach { (k, v) -> mergedHeaders[k] = v }
+        }
         option?.headers?.forEach { (k, v) -> mergedHeaders[k] = v }
 
         val hasExplicitCookie = mergedHeaders.keys.any { it.equals("cookie", ignoreCase = true) }
@@ -159,6 +163,9 @@ class LegadoNetworkClient(
         val resolvedUrl = resolveRelativeUrl(expandUrlPlaceholders(rawUrlPart, encodedKeyword, page, baseUrl), baseUrl)
         val mergedHeaders = linkedMapOf<String, String>("User-Agent" to DEFAULT_USER_AGENT)
         parseHeaderJson(sourceHeaderJson).forEach { (k, v) -> mergedHeaders[k] = v }
+        if (sourceKey.isNotBlank()) {
+            cookieJar.getLoginHeaderMap(sourceKey).forEach { (k, v) -> mergedHeaders[k] = v }
+        }
         option?.headers?.forEach { (k, v) -> mergedHeaders[k] = v }
         val hasExplicitCookie = mergedHeaders.keys.any { it.equals("cookie", ignoreCase = true) }
         if (enabledCookieJar && !hasExplicitCookie) {
@@ -388,6 +395,52 @@ class LegadoNetworkClient(
             return runCatching { URI(baseUrl).resolve(url).toString() }.getOrDefault(url)
         }
 
+        /**
+         * Direct low-level HTTP request helper backing the Legado JS `URL.openConnection()` shim (`d20b640`).
+         */
+        fun fetchDirectHttp(
+            method: String,
+            url: String,
+            headers: Map<String, String> = emptyMap(),
+            timeoutMs: Long = 15_000L,
+            followRedirects: Boolean = true,
+            baseClient: OkHttpClient = defaultClient()
+        ): LegadoHttpResponse {
+            val safeTimeout = timeoutMs.coerceIn(1_000L, 60_000L)
+            val customClient = baseClient.newBuilder()
+                .connectTimeout(safeTimeout, TimeUnit.MILLISECONDS)
+                .readTimeout(safeTimeout, TimeUnit.MILLISECONDS)
+                .followRedirects(followRedirects)
+                .followSslRedirects(followRedirects)
+                .build()
+            val reqBuilder = Request.Builder().url(url)
+            if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+                reqBuilder.header("User-Agent", DEFAULT_USER_AGENT)
+            }
+            for ((k, v) in headers) {
+                if (k.isNotBlank()) reqBuilder.header(k, v)
+            }
+            when (method.uppercase()) {
+                "HEAD" -> reqBuilder.head()
+                "POST" -> reqBuilder.post("".toRequestBody(null))
+                else -> reqBuilder.get()
+            }
+            return customClient.newCall(reqBuilder.build()).execute().use { resp ->
+                val rawBytes = resp.body?.bytes() ?: ByteArray(0)
+                val body = decodeResponseBytes(rawBytes, null, resp.header("Content-Type"))
+                val respHeaders = linkedMapOf<String, String>()
+                for (i in 0 until resp.headers.size) {
+                    respHeaders[resp.headers.name(i).lowercase()] = resp.headers.value(i)
+                }
+                LegadoHttpResponse(
+                    finalUrl = resp.request.url.toString(),
+                    body = body,
+                    statusCode = resp.code,
+                    headers = respHeaders
+                )
+            }
+        }
+
         fun decodeDataUrlToHex(dataUrl: String): String {
             val comma = dataUrl.indexOf(',')
             if (comma < 0) return ""
@@ -399,6 +452,57 @@ class LegadoNetworkClient(
                 payload.toByteArray(StandardCharsets.UTF_8)
             }
             return bytes.joinToString("") { "%02x".format(it) }
+        }
+    }
+}
+
+/**
+ * Parses `legado://import/bookSource?...` deep links intercepted from WebView or OS intents (`f7bb786`).
+ */
+data class LegadoBookSourceImportUri(
+    val sourceUrl: String? = null,
+    val inlineJson: String? = null
+) {
+    val displaySummary: String
+        get() = sourceUrl ?: "内联书源 JSON（${inlineJson?.length ?: 0} 字符）"
+}
+
+object LegadoDeepLinkParser {
+    fun parseImportBookSourceUri(rawUri: String): LegadoBookSourceImportUri? {
+        val trimmed = rawUri.trim()
+        if (!trimmed.startsWith("legado://", ignoreCase = true)) return null
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+        val host = uri.host?.lowercase().orEmpty()
+        val path = uri.path.orEmpty().lowercase()
+        val isImportBookSource = (host == "import" && (path.contains("booksource") || path.contains("auto"))) ||
+            host == "booksource"
+        if (!isImportBookSource) return null
+
+        val query = uri.rawQuery.orEmpty()
+        val params = query.split('&').mapNotNull { pair ->
+            val eq = pair.indexOf('=')
+            if (eq <= 0) null
+            else pair.substring(0, eq).lowercase() to java.net.URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8.name())
+        }.toMap()
+
+        val src = params["src"]?.trim().orEmpty()
+        if (src.isEmpty()) return null
+        return when {
+            src.startsWith("http://", true) || src.startsWith("https://", true) ->
+                LegadoBookSourceImportUri(sourceUrl = src)
+            src.startsWith("{") || src.startsWith("[") ->
+                LegadoBookSourceImportUri(inlineJson = src)
+            else -> {
+                // Attempt base64-encoded JSON payload
+                val decoded = runCatching {
+                    String(Base64.getDecoder().decode(src), StandardCharsets.UTF_8).trim()
+                }.getOrNull()
+                if (decoded != null && (decoded.startsWith("{") || decoded.startsWith("["))) {
+                    LegadoBookSourceImportUri(inlineJson = decoded)
+                } else {
+                    LegadoBookSourceImportUri(sourceUrl = src)
+                }
+            }
         }
     }
 }

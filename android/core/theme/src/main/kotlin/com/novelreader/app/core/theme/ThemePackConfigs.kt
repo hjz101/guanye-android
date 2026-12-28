@@ -540,8 +540,12 @@ data class ReaderHeaderFooterConfig(
             return minOf(progressBarCornerRadius.coerceIn(0.0, 4.0).toFloat(), h * 0.5f)
         }
 
-    fun activeFreeWidgets(isChapterFirstPage: Boolean): List<ReaderFreeMarginWidget> =
-        if (isChapterFirstPage && useSeparateFirstPageLayout) firstPageWidgets else freeWidgets
+    fun activeFreeWidgets(isChapterFirstPage: Boolean): List<ReaderFreeMarginWidget> {
+        if (isChapterFirstPage && useSeparateFirstPageLayout) {
+            return firstPageWidgets.ifEmpty { seededFirstPageWidgetsFromClassic() }
+        }
+        return freeWidgets.ifEmpty { seededFreeWidgetsFromClassic() }
+    }
 
     fun seededFreeWidgetsFromClassic(): List<ReaderFreeMarginWidget> {
         val mappings = listOf(
@@ -578,17 +582,32 @@ data class ReaderHeaderFooterConfig(
             it.yRatio < 0.1 && (it.kind == ReaderFreeWidgetKind.CHAPTER_TITLE || it.kind == ReaderFreeWidgetKind.CHAPTER_TITLE_SHORT)
         }
 
-    fun normalized(): ReaderHeaderFooterConfig = copy(
-        fontSize = fontSize.finiteOr(11.5).coerceIn(6.0, 24.0),
-        opacity = opacity.finiteOr(0.55).coerceIn(0.0, 1.0),
-        freeWidgets = freeWidgets.map { it.normalized() },
-        firstPageWidgets = firstPageWidgets.map { it.normalized() },
-        headerHeight = headerHeight.finiteOr(28.0).coerceIn(14.0, 72.0),
-        footerHeight = footerHeight.finiteOr(26.0).coerceIn(14.0, 72.0),
-        progressBarHeight = progressBarHeight.finiteOr(2.0).coerceIn(1.0, 8.0),
-        progressBarCornerRadius = progressBarCornerRadius.finiteOr(1.0).coerceIn(0.0, 4.0),
-        progressBarWidthRatio = progressBarWidthRatio.finiteOr(1.0).coerceIn(0.2, 1.0)
-    )
+    fun normalized(): ReaderHeaderFooterConfig {
+        val hydratedFree = if (layoutMode == ReaderMarginLayoutMode.FREE_CANVAS && freeWidgets.isEmpty()) {
+            seededFreeWidgetsFromClassic()
+        } else {
+            freeWidgets
+        }
+        val hydratedFirstPage = if (layoutMode == ReaderMarginLayoutMode.FREE_CANVAS &&
+            useSeparateFirstPageLayout &&
+            firstPageWidgets.isEmpty()
+        ) {
+            seededFirstPageWidgetsFromClassic()
+        } else {
+            firstPageWidgets
+        }
+        return copy(
+            fontSize = fontSize.finiteOr(11.5).coerceIn(6.0, 24.0),
+            opacity = opacity.finiteOr(0.55).coerceIn(0.0, 1.0),
+            freeWidgets = hydratedFree.map { it.normalized() },
+            firstPageWidgets = hydratedFirstPage.map { it.normalized() },
+            headerHeight = headerHeight.finiteOr(28.0).coerceIn(14.0, 72.0),
+            footerHeight = footerHeight.finiteOr(26.0).coerceIn(14.0, 72.0),
+            progressBarHeight = progressBarHeight.finiteOr(2.0).coerceIn(1.0, 8.0),
+            progressBarCornerRadius = progressBarCornerRadius.finiteOr(1.0).coerceIn(0.0, 4.0),
+            progressBarWidthRatio = progressBarWidthRatio.finiteOr(1.0).coerceIn(0.2, 1.0)
+        )
+    }
 
     companion object {
         val DEFAULT = ReaderHeaderFooterConfig()
@@ -599,7 +618,8 @@ data class ReaderHeaderFooterConfig(
 
 @Serializable
 data class ThemeTypographyPreset(
-    val fontFamily: ReaderFontFamily = ReaderFontFamily.SONGTI,
+    /** Null means "preserve the user's current reading font & custom font" (matching iOS commit `d303667`). */
+    val fontFamily: ReaderFontFamily? = null,
     val customFontPostScriptName: String? = null,
     val fontSize: Double = 19.0,
     val lineSpacing: Double = 10.0,
@@ -616,6 +636,23 @@ data class ThemeTypographyPreset(
     val resolvedLeftMargin: Double get() = leftMargin ?: horizontalMargin
     val resolvedRightMargin: Double get() = rightMargin ?: horizontalMargin
 
+    /**
+     * Resolves the effective reading font when applying this theme preset:
+     * when [fontFamily] is null and [customFontPostScriptName] is blank, preserves the user's
+     * currently active [currentFamily] and [currentCustomFont] (commit `d303667`).
+     */
+    fun resolveFontChoice(
+        currentFamily: ReaderFontFamily,
+        currentCustomFont: String?
+    ): Pair<ReaderFontFamily, String?> {
+        val explicitCustom = customFontPostScriptName?.trim()?.takeIf { it.isNotEmpty() }
+        if (explicitCustom != null) {
+            return (fontFamily ?: currentFamily) to explicitCustom
+        }
+        val explicitFamily = fontFamily ?: return currentFamily to currentCustomFont
+        return explicitFamily to null
+    }
+
     fun normalized(): ThemeTypographyPreset = copy(
         customFontPostScriptName = customFontPostScriptName?.trim()?.takeIf { it.isNotEmpty() },
         fontSize = fontSize.finiteOr(19.0).coerceIn(12.0, 40.0),
@@ -629,6 +666,17 @@ data class ThemeTypographyPreset(
         verticalMarginBottom = verticalMarginBottom.finiteOr(14.0).coerceIn(0.0, 64.0)
     )
 }
+
+@Serializable
+data class ThemeRemoteSourceMetadata(
+    val catalogBaseUrl: String,
+    val remoteId: String,
+    val installedRevision: Int = 1,
+    val installedSha256: String = "",
+    val author: String = "",
+    val changelog: String = "",
+    val hasLocalEdits: Boolean = false
+)
 
 @Serializable
 data class ThemeIconOverride(
