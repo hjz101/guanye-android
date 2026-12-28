@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -76,6 +77,9 @@ fun ReaderScreen(
     chapterIllustrations: List<String> = emptyList(),
     onRefreshChapter: ((chapterIndex: Int) -> Unit)? = null,
     onExportQuoteCard: (quoteText: String, paperName: String) -> Unit = { _, _ -> },
+    @DrawableRes mascotDrawableResId: Int? = null,
+    initialVocabulary: List<VocabularyEntity> = emptyList(),
+    onExportCompletionCard: (summaryText: String, stars: Int) -> Unit = { _, _ -> },
     palette: AppSkinPalette = LocalAppSkinPalette.current
 ) {
     HideMainDockEffect(active = true)
@@ -97,8 +101,15 @@ fun ReaderScreen(
         controller.setChapterIllustrations(chapterIllustrations)
     }
 
+    LaunchedEffect(initialVocabulary) {
+        if (initialVocabulary.isNotEmpty()) {
+            controller.setVocabularyEntries(initialVocabulary)
+        }
+    }
+
     BackHandler(enabled = true) {
         when {
+            state.isPanicScreenVisible -> controller.setPanicScreenVisible(false)
             state.selectedWordText != null -> controller.dismissTextSelectionDock()
             state.selectedParagraphExcerpt != null -> controller.dismissParagraphDock()
             state.activeSheet != ReaderSheetMode.NONE -> controller.closeSheet()
@@ -294,6 +305,14 @@ fun ReaderScreen(
             palette = palette
         )
 
+        // Wave 2 Draggable Reading Ruler Overlay
+        if (!state.isPanicScreenVisible) {
+            ReadingRulerOverlay(
+                enabled = state.isReadingRulerEnabled,
+                palette = palette
+            )
+        }
+
         // Wave 1 Split Companion Pane (`双栏伴读`: 320dp trailing pane on >= 700dp, clean slide-over on phones)
         if (state.isSplitCompanionOpen) {
             val paneWidth = if (widthDp >= 700f) 320.dp else (widthDp * 0.84f).coerceAtMost(340f).dp
@@ -371,13 +390,14 @@ fun ReaderScreen(
             )
         }
 
-        // v0.3.21 Floating AI Companion Mascot Orb
-        if (state.aiMascotOrbEnabled && !state.isHudVisible && state.activeSheet == ReaderSheetMode.NONE && state.selectedParagraphExcerpt == null) {
+        // v0.3.21 Floating AI Companion Mascot Orb (supports official Mascot PNG drawable!)
+        if (state.aiMascotOrbEnabled && !state.isHudVisible && state.activeSheet == ReaderSheetMode.NONE && state.selectedParagraphExcerpt == null && !state.isPanicScreenVisible) {
             ReaderAiMascotOrb(
                 bookTitle = state.bookTitle,
                 chapterTitle = state.currentChapterTitle,
                 onOpenAiCompanion = { controller.openSheet(ReaderSheetMode.AI_COMPANION) },
                 onOpenDualHostPodcast = { controller.openSheet(ReaderSheetMode.AI_PODCAST) },
+                mascotDrawableResId = mascotDrawableResId,
                 palette = palette,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -456,10 +476,25 @@ fun ReaderScreen(
                 onExportQuoteCard(quote, paper)
                 controller.showStatusBanner("已准备导出「$paper」金句卡片")
             },
+            onExportCompletionCard = { summary, stars ->
+                onExportCompletionCard(summary, stars)
+                controller.showStatusBanner("已生成 ${stars}★ 完本纪念卡")
+            },
+            onToggleReadingRuler = { controller.setReadingRulerEnabled(it) },
+            onActivatePanicScreen = { controller.setPanicScreenVisible(true) },
+            onToggleContextualTypesetting = { controller.setContextualTypesettingEnabled(it) },
             onDismissTextSelectionDock = { controller.dismissTextSelectionDock() },
             onAddQuickHighlight = { term -> controller.addQuickHighlightRule(term) },
             palette = palette
         )
+
+        // Wave 2 Boss-Key Panic Screen Overlay (covers all reader content cleanly)
+        if (state.isPanicScreenVisible) {
+            PanicScreenOverlay(
+                onDismiss = { controller.setPanicScreenVisible(false) },
+                palette = palette
+            )
+        }
     }
 }
 
@@ -539,7 +574,10 @@ fun ReaderScreen(
     initialEyeCareDimAlpha: Float = 0f,
     chapterIllustrations: List<String> = emptyList(),
     onRefreshChapter: ((chapterIndex: Int) -> Unit)? = null,
-    onExportQuoteCard: (quoteText: String, paperName: String) -> Unit = { _, _ -> }
+    onExportQuoteCard: (quoteText: String, paperName: String) -> Unit = { _, _ -> },
+    @DrawableRes mascotDrawableResId: Int? = null,
+    initialVocabulary: List<VocabularyEntity> = emptyList(),
+    onExportCompletionCard: (summaryText: String, stars: Int) -> Unit = { _, _ -> }
 ) {
     val controller = remember(bookId, chapters) {
         ReaderController(
@@ -598,6 +636,9 @@ fun ReaderScreen(
         chapterIllustrations = chapterIllustrations,
         onRefreshChapter = onRefreshChapter,
         onExportQuoteCard = onExportQuoteCard,
+        mascotDrawableResId = mascotDrawableResId,
+        initialVocabulary = initialVocabulary,
+        onExportCompletionCard = onExportCompletionCard,
         modifier = modifier
     )
 }

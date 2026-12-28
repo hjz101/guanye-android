@@ -1,10 +1,12 @@
 package com.novelreader.app.feature.reader
 
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,6 +57,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -275,6 +279,7 @@ fun ReaderAiMascotOrb(
     onOpenAiCompanion: () -> Unit,
     onOpenDualHostPodcast: () -> Unit,
     modifier: Modifier = Modifier,
+    @DrawableRes mascotDrawableResId: Int? = null,
     palette: AppSkinPalette = LocalAppSkinPalette.current
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -365,11 +370,22 @@ fun ReaderAiMascotOrb(
             tint = if (expanded) palette.accent.copy(alpha = 0.22f) else null,
             contentDescription = "AI 伴读浮球"
         ) {
-            Icon(
-                imageVector = Icons.Rounded.AutoAwesome,
-                contentDescription = null,
-                tint = palette.accent
-            )
+            if (mascotDrawableResId != null) {
+                Image(
+                    painter = painterResource(id = mascotDrawableResId),
+                    contentDescription = "AI 伴读吉祥物",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = palette.accent
+                )
+            }
         }
     }
 }

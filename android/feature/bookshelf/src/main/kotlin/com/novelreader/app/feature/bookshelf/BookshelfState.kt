@@ -29,19 +29,46 @@ fun bookMediaBadgeLabel(book: BookEntity): String? {
     }
 }
 
+/**
+ * All 12 exact iOS `BookshelfLayoutMode` cases (`ReaderSettingsEnums.swift` 1:1 parity).
+ */
 enum class BookshelfLayoutMode(val rawValue: String, val displayName: String) {
-    GRID("grid", "网格"),
-    LIST("list", "列表"),
-    WOODEN_PLANK("woodenPlank", "木板"),
-    SPINE_3D("spine3d", "3D 书脊"),
-    CURVED_SPINE_3D("curvedSpine3d", "弧形书脊");
+    WOODEN_PLANK("woodenPlank", "实木书架"),
+    SPINE_3D("spine3d", "立体书脊"),
+    KALEIDOSCOPE("kaleidoscope", "万花筒"),
+    VINYL_CRATE("vinylCrate", "黑胶唱片箱"),
+    COVER_FLOW_ARC("coverFlowArc", "弧形书廊"),
+    INDEX_CARD_BOX("indexCardBox", "索引卡盒"),
+    FOLDING_SCREEN("foldingScreen", "折页屏风"),
+    ROTATING_TOWER("rotatingTower", "旋转书塔"),
+    READING_TIMELINE("readingTimeline", "时间轴胶片"),
+    ORBITAL_BOOKSHELF("orbitalBookshelf", "书海星轨"),
+    GRID("grid", "封面网格"),
+    LIST("list", "精简列表");
 
-    fun next(): BookshelfLayoutMode = when (this) {
-        GRID -> LIST
-        LIST -> WOODEN_PLANK
-        WOODEN_PLANK -> SPINE_3D
-        SPINE_3D -> CURVED_SPINE_3D
-        CURVED_SPINE_3D -> GRID
+    /**
+     * True for all 9 creative showcase modes that display a top interactive 3D/artistic stage
+     * optionally paired with the lower library grid (`isShowcaseFullscreen`).
+     */
+    val isInteractiveShowcase: Boolean
+        get() = when (this) {
+            GRID, LIST, WOODEN_PLANK -> false
+            SPINE_3D,
+            KALEIDOSCOPE,
+            VINYL_CRATE,
+            COVER_FLOW_ARC,
+            INDEX_CARD_BOX,
+            FOLDING_SCREEN,
+            ROTATING_TOWER,
+            READING_TIMELINE,
+            ORBITAL_BOOKSHELF -> true
+        }
+
+    fun next(): BookshelfLayoutMode = entries[(ordinal + 1) % entries.size]
+
+    companion object {
+        fun fromRawValue(raw: String?): BookshelfLayoutMode =
+            entries.firstOrNull { it.rawValue.equals(raw, ignoreCase = true) } ?: GRID
     }
 }
 
@@ -70,6 +97,7 @@ data class BookshelfUiState(
     val isBatchEditing: Boolean = false,
     val selectedBatchBookIds: Set<String> = emptySet(),
     val layoutMode: BookshelfLayoutMode = BookshelfLayoutMode.GRID,
+    val isShowcaseFullscreen: Boolean = false,
     val sortMode: BookshelfSortMode = BookshelfSortMode.RECENTLY_READ,
     val isCategoryPopoutExpanded: Boolean = false,
     val actionSheetBookId: String? = null
@@ -306,6 +334,14 @@ class BookshelfStateHolder(
 
     fun setLayoutMode(mode: BookshelfLayoutMode) {
         _uiState.update { it.copy(layoutMode = mode) }
+    }
+
+    fun toggleShowcaseFullscreen() {
+        _uiState.update { it.copy(isShowcaseFullscreen = !it.isShowcaseFullscreen) }
+    }
+
+    fun setShowcaseFullscreen(fullscreen: Boolean) {
+        _uiState.update { it.copy(isShowcaseFullscreen = fullscreen) }
     }
 
     fun cycleLayoutMode() {

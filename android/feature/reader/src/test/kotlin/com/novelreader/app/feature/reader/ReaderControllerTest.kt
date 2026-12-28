@@ -632,4 +632,51 @@ class ReaderControllerTest {
         controller.openSheet(ReaderSheetMode.EPUB_ILLUSTRATIONS)
         assertEquals(ReaderSheetMode.EPUB_ILLUSTRATIONS, controller.state.value.activeSheet)
     }
+
+    @Test
+    fun `Wave 2 Workshop sheets, Reading Ruler, PanicScreen, ContextualTypesetting, and vocabulary state work`() {
+        val controller = ReaderController(
+            bookId = "wave2-workshop",
+            bookTitle = "诡秘之主",
+            chapters = sampleChapters()
+        )
+
+        val workshopModes = listOf(
+            ReaderSheetMode.RSVP_SPEED_READER,
+            ReaderSheetMode.FOCUS_RITUAL,
+            ReaderSheetMode.STORY_PACING,
+            ReaderSheetMode.CHAPTER_DIFF,
+            ReaderSheetMode.SPACED_REPETITION,
+            ReaderSheetMode.BOOK_COMPLETION_CARD,
+            ReaderSheetMode.CONTEXTUAL_TYPESETTING,
+            ReaderSheetMode.PHYSICAL_BOOK_BRIDGE
+        )
+        for (mode in workshopModes) {
+            controller.openSheet(mode)
+            assertEquals(mode, controller.state.value.activeSheet)
+            assertFalse(controller.state.value.isHudVisible)
+        }
+
+        // Reading Ruler & Contextual Typesetting toggles
+        assertFalse(controller.state.value.isReadingRulerEnabled)
+        controller.toggleReadingRuler()
+        assertTrue(controller.state.value.isReadingRulerEnabled)
+
+        assertTrue(controller.state.value.contextualTypesettingEnabled)
+        controller.setContextualTypesettingEnabled(false)
+        assertFalse(controller.state.value.contextualTypesettingEnabled)
+
+        // Panic Screen dismisses active sheet & hides HUD
+        controller.togglePanicScreen()
+        assertTrue(controller.state.value.isPanicScreenVisible)
+        assertEquals(ReaderSheetMode.NONE, controller.state.value.activeSheet)
+        assertFalse(controller.state.value.isHudVisible)
+        controller.setPanicScreenVisible(false)
+        assertFalse(controller.state.value.isPanicScreenVisible)
+
+        // Vocabulary list sync for SM-2 review
+        controller.setVocabularyEntries(listOf(VocabularyEntity(word = "arcane", definition = "神秘的")))
+        assertEquals(1, controller.state.value.vocabularyEntries.size)
+        controller.close()
+    }
 }

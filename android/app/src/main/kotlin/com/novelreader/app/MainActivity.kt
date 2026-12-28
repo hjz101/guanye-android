@@ -113,6 +113,7 @@ import com.novelreader.app.core.sync.NotesAndVocabularyExporter
 import com.novelreader.app.core.sync.ObsidianExportOptions
 import com.novelreader.app.core.sync.ReadingWidgetSnapshot
 import com.novelreader.app.core.sync.VocabularyExportItem
+import com.novelreader.app.core.theme.AppSkinKind
 import com.novelreader.app.core.theme.JournalWidgetCodec
 import com.novelreader.app.core.theme.JournalWidgetDefinition
 import com.novelreader.app.core.theme.LocalAppSkinPalette
@@ -134,6 +135,8 @@ import com.novelreader.app.core.uiglass.RootTab
 import com.novelreader.app.core.uiglass.liquidGlassSurface
 import com.novelreader.app.feature.bookshelf.BookCollectionUi
 import com.novelreader.app.feature.bookshelf.BookCollectionUiState
+import com.novelreader.app.feature.bookshelf.BookOpenCloseTransitionOverlay
+import com.novelreader.app.feature.bookshelf.BookTransitionDirection
 import com.novelreader.app.feature.bookshelf.BookshelfHealthIssueUi
 import com.novelreader.app.feature.bookshelf.BookshelfHealthSeverity
 import com.novelreader.app.feature.bookshelf.BookshelfHealthUiState
@@ -708,6 +711,10 @@ private fun GuanyeMainContent(
     var exploreError by remember { mutableStateOf<String?>(null) }
     var bookDetailSession by remember { mutableStateOf<ActiveBookDetailSession?>(null) }
     var mediaSession by remember { mutableStateOf<ActiveMediaSession?>(null) }
+    var transitioningBook by remember { mutableStateOf<BookEntity?>(null) }
+    var transitionDirection by remember { mutableStateOf(BookTransitionDirection.OPENING) }
+    var isBookTransitionVisible by remember { mutableStateOf(false) }
+    var pendingOpenSession by remember { mutableStateOf<ActiveMediaSession?>(null) }
     var pendingBackupPassword by remember { mutableStateOf<String?>(null) }
     var pendingTextExportContent by remember { mutableStateOf<String?>(null) }
     var pendingExportThemePack by remember { mutableStateOf<ThemePack?>(null) }
@@ -952,9 +959,33 @@ private fun GuanyeMainContent(
         app.appLockController.applyWindowSecureFlag(window)
     }
 
-    fun closeMediaSession() {
-        mediaSession = null
-        onActiveReaderControllerChanged(null)
+    val activeMascotResId = remember(themeState.activePack.baseSkin, palette.isDarkAppearance) {
+        when (themeState.activePack.baseSkin) {
+            AppSkinKind.MIST_CELADON -> R.drawable.ai_mascot_ink_fox
+            AppSkinKind.MIDNIGHT_PRISM -> R.drawable.ai_mascot_starlight_sprite
+            AppSkinKind.PURE_GLASS -> if (palette.isDarkAppearance) {
+                R.drawable.ai_mascot_page_owl
+            } else {
+                R.drawable.ai_mascot_bamboo_sprite
+            }
+        }
+    }
+
+    fun closeMediaSession(animate: Boolean = true) {
+        val currentBook = when (val s = mediaSession) {
+            is ActiveMediaSession.TextReader -> s.book
+            is ActiveMediaSession.MangaReader -> s.book
+            is ActiveMediaSession.PdfReader -> s.book
+            else -> null
+        }
+        if (animate && currentBook != null) {
+            transitioningBook = currentBook
+            transitionDirection = BookTransitionDirection.CLOSING
+            isBookTransitionVisible = true
+        } else {
+            mediaSession = null
+            onActiveReaderControllerChanged(null)
+        }
     }
 
     fun openAudiobookForBook(book: BookEntity, startChapterIndex: Int = book.currentChapterIndex) {
@@ -1025,12 +1056,20 @@ private fun GuanyeMainContent(
                     } else {
                         listOf(ReaderChapterItem(index = 0, title = book.title, content = "", isCached = false))
                     }
-                    mediaSession = ActiveMediaSession.TextReader(
+                    val nextSession = ActiveMediaSession.TextReader(
                         book = book,
                         chapters = effectiveChapters,
                         initialChapterIndex = overrideChapterIndex ?: book.currentChapterIndex,
                         initialCharOffset = overrideCharOffset ?: book.currentCharOffset
                     )
+                    if (mediaSession == null) {
+                        transitioningBook = book
+                        transitionDirection = BookTransitionDirection.OPENING
+                        pendingOpenSession = nextSession
+                        isBookTransitionVisible = true
+                    } else {
+                        mediaSession = nextSession
+                    }
                 }
             }
         }
@@ -3060,12 +3099,59 @@ private fun GuanyeMainContent(
                                 }
                                 val safe = NotesAndVocabularyExporter.sanitizeFilename(session.book.title)
                                 exportTextFileLauncher.launch("$safe-quote.txt")
+                            },
+                            mascotDrawableResId = activeMascotResId,
+                            initialVocabulary = vocabularyEntities,
+                            onExportCompletionCard = { summaryText, stars ->
+                                pendingTextExportContent = buildString {
+                                    appendLine("《${session.book.title}》完结纪念卡片（${"★".repeat(stars.coerceIn(1, 5))}）")
+                                    appendLine()
+                                    appendLine(summaryText)
+                                }
+                                val safe = NotesAndVocabularyExporter.sanitizeFilename(session.book.title)
+                                exportTextFileLauncher.launch("$safe-completion-card.txt")
+                                app.diagnosticLogStore.info(
+                                    DiagnosticLogCategory.READER,
+                                    "导出完结纪念卡片：《${session.book.title}》（$stars 星）"
+                                )
                             }
                         )
                     }
 
                     null -> Unit
                 }
+
+                BookOpenCloseTransitionOverlay(
+                    book = transitioningBook,
+                    direction = transitionDirection,
+                    isVisible = isBookTransitionVisible,
+                    onTransitionMidpoint = {
+                        when (transitionDirection) {
+                            BookTransitionDirection.OPENING -> {
+                                pendingOpenSession?.let { next ->
+                                    mediaSession = next
+                                    pendingOpenSession = null
+                                }
+                            }
+                            BookTransitionDirection.CLOSING -> {
+                                mediaSession = null
+                                onActiveReaderControllerChanged(null)
+                            }
+                        }
+                    },
+                    onTransitionFinished = {
+                        isBookTransitionVisible = false
+                        pendingOpenSession?.let { next ->
+                            mediaSession = next
+                            pendingOpenSession = null
+                        }
+                        if (transitionDirection == BookTransitionDirection.CLOSING && mediaSession != null) {
+                            mediaSession = null
+                            onActiveReaderControllerChanged(null)
+                        }
+                    },
+                    modifier = Modifier.zIndex(15f)
+                )
 
                 val floatingBackupBanner = backupState.activeFloatingBanner
                 if (floatingBackupBanner != null && !lockState.isLocked) {

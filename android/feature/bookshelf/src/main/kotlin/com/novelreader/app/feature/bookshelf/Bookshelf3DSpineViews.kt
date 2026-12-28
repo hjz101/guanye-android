@@ -47,7 +47,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Interactive 3D Book Spine Carousel (`SPINE_3D`) and Curved Arc 3D Spine Shelf (`CURVED_SPINE_3D`)
+ * Interactive 3D Book Spine Carousel (`SPINE_3D`) and Curved Arc Gallery (`COVER_FLOW_ARC`)
  * matching iOS `Bookshelf3DSpineCarouselView` & `BookshelfCurved3DSpineView`.
  * Uses Compose `graphicsLayer` (`cameraDistance`, `rotationY`, depth scale, and curved arc offset)
  * with strictly `AppSkinPalette.covers.cloth` & `AppSkinPalette` tokens.

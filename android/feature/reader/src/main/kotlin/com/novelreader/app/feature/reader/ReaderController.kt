@@ -118,7 +118,15 @@ enum class ReaderSheetMode {
     TTS_PRONUNCIATION,
     AI_PODCAST,
     QUOTE_CARD,
-    EPUB_ILLUSTRATIONS
+    EPUB_ILLUSTRATIONS,
+    RSVP_SPEED_READER,
+    FOCUS_RITUAL,
+    STORY_PACING,
+    CHAPTER_DIFF,
+    SPACED_REPETITION,
+    BOOK_COMPLETION_CARD,
+    CONTEXTUAL_TYPESETTING,
+    PHYSICAL_BOOK_BRIDGE
 }
 
 data class ReaderUiState(
@@ -189,7 +197,12 @@ data class ReaderUiState(
     val eyeCareWarmth: Float = 0.35f,
     val eyeCareDimAlpha: Float = 0f,
     val volumeKeyTurnEnabled: Boolean = true,
-    val chapterIllustrations: List<String> = emptyList()
+    val chapterIllustrations: List<String> = emptyList(),
+    // Wave 2 Workshop overlays & vocabulary state
+    val isReadingRulerEnabled: Boolean = false,
+    val isPanicScreenVisible: Boolean = false,
+    val contextualTypesettingEnabled: Boolean = true,
+    val vocabularyEntries: List<VocabularyEntity> = emptyList()
 ) {
     val currentPageSlice: PageSlice?
         get() = pages.getOrNull(currentPageIndex)
@@ -599,6 +612,36 @@ class ReaderController(
 
     fun setChapterIllustrations(urls: List<String>) {
         _state.update { it.copy(chapterIllustrations = urls) }
+    }
+
+    fun setReadingRulerEnabled(enabled: Boolean) {
+        _state.update { it.copy(isReadingRulerEnabled = enabled) }
+    }
+
+    fun toggleReadingRuler() {
+        _state.update { it.copy(isReadingRulerEnabled = !it.isReadingRulerEnabled) }
+    }
+
+    fun setPanicScreenVisible(visible: Boolean) {
+        _state.update {
+            it.copy(
+                isPanicScreenVisible = visible,
+                isHudVisible = if (visible) false else it.isHudVisible,
+                activeSheet = if (visible) ReaderSheetMode.NONE else it.activeSheet
+            )
+        }
+    }
+
+    fun togglePanicScreen() {
+        setPanicScreenVisible(!_state.value.isPanicScreenVisible)
+    }
+
+    fun setContextualTypesettingEnabled(enabled: Boolean) {
+        _state.update { it.copy(contextualTypesettingEnabled = enabled) }
+    }
+
+    fun setVocabularyEntries(entries: List<VocabularyEntity>) {
+        _state.update { it.copy(vocabularyEntries = entries) }
     }
 
     fun updateHeaderFooter(transform: (ReaderHeaderFooterConfig) -> ReaderHeaderFooterConfig) {

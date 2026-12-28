@@ -114,19 +114,57 @@ class BookshelfStateTest {
     }
 
     @Test
-    fun layoutModeCyclesGridListWoodenPlankAnd3DSpines() {
+    fun allTwelveLayoutModesMatchIosRawValuesShowcaseFlagAndFullscreenToggle() {
+        val expected = listOf(
+            Triple(BookshelfLayoutMode.WOODEN_PLANK, "woodenPlank", "实木书架"),
+            Triple(BookshelfLayoutMode.SPINE_3D, "spine3d", "立体书脊"),
+            Triple(BookshelfLayoutMode.KALEIDOSCOPE, "kaleidoscope", "万花筒"),
+            Triple(BookshelfLayoutMode.VINYL_CRATE, "vinylCrate", "黑胶唱片箱"),
+            Triple(BookshelfLayoutMode.COVER_FLOW_ARC, "coverFlowArc", "弧形书廊"),
+            Triple(BookshelfLayoutMode.INDEX_CARD_BOX, "indexCardBox", "索引卡盒"),
+            Triple(BookshelfLayoutMode.FOLDING_SCREEN, "foldingScreen", "折页屏风"),
+            Triple(BookshelfLayoutMode.ROTATING_TOWER, "rotatingTower", "旋转书塔"),
+            Triple(BookshelfLayoutMode.READING_TIMELINE, "readingTimeline", "时间轴胶片"),
+            Triple(BookshelfLayoutMode.ORBITAL_BOOKSHELF, "orbitalBookshelf", "书海星轨"),
+            Triple(BookshelfLayoutMode.GRID, "grid", "封面网格"),
+            Triple(BookshelfLayoutMode.LIST, "list", "精简列表")
+        )
+        assertEquals(12, BookshelfLayoutMode.entries.size)
+        expected.forEach { (mode, raw, title) ->
+            assertEquals(raw, mode.rawValue)
+            assertEquals(title, mode.displayName)
+            assertEquals(mode, BookshelfLayoutMode.fromRawValue(raw))
+        }
+
+        // Exact 9 interactive showcase modes vs 3 classic modes
+        val showcaseModes = BookshelfLayoutMode.entries.filter { it.isInteractiveShowcase }
+        assertEquals(9, showcaseModes.size)
+        assertFalse(BookshelfLayoutMode.GRID.isInteractiveShowcase)
+        assertFalse(BookshelfLayoutMode.LIST.isInteractiveShowcase)
+        assertFalse(BookshelfLayoutMode.WOODEN_PLANK.isInteractiveShowcase)
+
+        // Full 12-step cycle returns to start
         val holder = BookshelfStateHolder()
-        assertEquals(BookshelfLayoutMode.GRID, holder.uiState.value.layoutMode)
-        holder.cycleLayoutMode()
-        assertEquals(BookshelfLayoutMode.LIST, holder.uiState.value.layoutMode)
-        holder.cycleLayoutMode()
-        assertEquals(BookshelfLayoutMode.WOODEN_PLANK, holder.uiState.value.layoutMode)
-        holder.cycleLayoutMode()
-        assertEquals(BookshelfLayoutMode.SPINE_3D, holder.uiState.value.layoutMode)
-        holder.cycleLayoutMode()
-        assertEquals(BookshelfLayoutMode.CURVED_SPINE_3D, holder.uiState.value.layoutMode)
-        holder.cycleLayoutMode()
-        assertEquals(BookshelfLayoutMode.GRID, holder.uiState.value.layoutMode)
+        val initial = holder.uiState.value.layoutMode
+        repeat(12) { holder.cycleLayoutMode() }
+        assertEquals(initial, holder.uiState.value.layoutMode)
+
+        // Showcase fullscreen toggle
+        assertFalse(holder.uiState.value.isShowcaseFullscreen)
+        holder.toggleShowcaseFullscreen()
+        assertTrue(holder.uiState.value.isShowcaseFullscreen)
+        holder.setShowcaseFullscreen(false)
+        assertFalse(holder.uiState.value.isShowcaseFullscreen)
+
+        // 3D Book Open/Close transition math curves
+        val openStart = BookOpenTransitionMath.computeFrame(0f, BookTransitionDirection.OPENING)
+        val openEnd = BookOpenTransitionMath.computeFrame(1f, BookTransitionDirection.OPENING)
+        val closeEnd = BookOpenTransitionMath.computeFrame(1f, BookTransitionDirection.CLOSING)
+        assertEquals(0f, openStart.coverRotationYDeg, 1e-4f)
+        assertEquals(-155f, openEnd.coverRotationYDeg, 1e-4f)
+        assertEquals(1f, openEnd.bookScale, 1e-4f)
+        assertEquals(0f, closeEnd.coverRotationYDeg, 1e-4f)
+        assertEquals(0f, closeEnd.innerPageAlpha, 1e-4f)
     }
 
     @Test

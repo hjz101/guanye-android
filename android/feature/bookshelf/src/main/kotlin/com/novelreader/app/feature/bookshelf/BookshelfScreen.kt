@@ -167,6 +167,7 @@ fun BookshelfScreen(
         onSelectCategory = holder::selectCategory,
         onToggleCategoryPopout = holder::toggleCategoryPopout,
         onSelectLayoutMode = holder::setLayoutMode,
+        onToggleShowcaseFullscreen = holder::toggleShowcaseFullscreen,
         onSelectSortMode = holder::setSortMode,
         onToggleSearchBar = holder::toggleSearchBar,
         onSearchQueryChange = holder::updateSearchQuery,
@@ -285,6 +286,7 @@ fun BookshelfScreen(
     onCycleLayoutMode: () -> Unit = {},
     onCycleSortMode: () -> Unit = {},
     onSelectLayoutMode: (BookshelfLayoutMode) -> Unit = { onCycleLayoutMode() },
+    onToggleShowcaseFullscreen: () -> Unit = {},
     onSelectSortMode: (BookshelfSortMode) -> Unit = { onCycleSortMode() },
     onToggleSearchBar: () -> Unit = {},
     onSearchQueryChange: (String) -> Unit = {},
@@ -388,6 +390,7 @@ fun BookshelfScreen(
             onSelectCategory = onSelectCategory,
             onSelectCollection = onSelectCollectionFilter,
             onSelectLayoutMode = onSelectLayoutMode,
+            onToggleShowcaseFullscreen = onToggleShowcaseFullscreen,
             onSelectSortMode = onSelectSortMode,
             onToggleSearchBar = onToggleSearchBar,
             onSearchQueryChange = onSearchQueryChange,
@@ -530,9 +533,10 @@ fun BookshelfScreen(
                         }
                     }
 
-                    state.layoutMode == BookshelfLayoutMode.SPINE_3D ||
-                        state.layoutMode == BookshelfLayoutMode.CURVED_SPINE_3D -> {
-                        LazyColumn(
+                    state.layoutMode.isInteractiveShowcase -> {
+                        val columns = AdaptiveLayoutMetrics.classicShelfColumns(widthDp)
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(columns),
                             modifier = Modifier
                                 .fillMaxSize()
                                 .statusBarsPadding()
@@ -543,19 +547,49 @@ fun BookshelfScreen(
                                 top = 6.dp,
                                 bottom = 128.dp
                             ),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(18.dp)
                         ) {
-                            item(key = "header") {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "header") {
                                 renderHeader()
                             }
-                            item(key = "spine_3d_stage") {
-                                Bookshelf3DSpineStage(
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "creative_showcase_stage") {
+                                BookshelfCreativeShowcaseStage(
+                                    mode = state.layoutMode,
                                     books = displayed,
-                                    curvedArc = state.layoutMode == BookshelfLayoutMode.CURVED_SPINE_3D,
+                                    isFullscreen = state.isShowcaseFullscreen,
                                     palette = palette,
+                                    onToggleFullscreen = onToggleShowcaseFullscreen,
                                     onOpenBook = onOpenBook,
                                     onLongClickBook = onOpenActionSheet
                                 )
+                            }
+                            if (!state.isShowcaseFullscreen) {
+                                item(span = { GridItemSpan(maxLineSpan) }, key = "archive_index_header") {
+                                    Text(
+                                        text = "全部藏书索引（${displayed.size}）",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.inkSecondary,
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    )
+                                }
+                                items(displayed, key = { "showcase_idx_${it.id}" }) { book ->
+                                    BookshelfGridBookCard(
+                                        book = book,
+                                        palette = palette,
+                                        isBatchEditing = state.isBatchEditing,
+                                        isBatchSelected = book.id in state.selectedBatchBookIds,
+                                        onClick = {
+                                            if (state.isBatchEditing) onToggleBatchBookSelection(book.id)
+                                            else onOpenBook(book)
+                                        },
+                                        onLongClick = {
+                                            if (state.isBatchEditing) onToggleBatchBookSelection(book.id)
+                                            else onOpenActionSheet(book)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -764,6 +798,7 @@ private fun BookshelfHeader(
     onSelectCategory: (BookMediaCategory?) -> Unit,
     onSelectCollection: (BookCollectionUi?) -> Unit,
     onSelectLayoutMode: (BookshelfLayoutMode) -> Unit,
+    onToggleShowcaseFullscreen: () -> Unit,
     onSelectSortMode: (BookshelfSortMode) -> Unit,
     onToggleSearchBar: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
@@ -1095,6 +1130,20 @@ private fun BookshelfHeader(
                                     } else null,
                                     onClick = {
                                         onSelectLayoutMode(mode)
+                                        showMoreMenu = false
+                                    }
+                                )
+                            }
+                            if (state.layoutMode.isInteractiveShowcase) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (state.isShowcaseFullscreen) "  · 切换为展区 + 下方藏书网格" else "  · 切换为全屏沉浸展区",
+                                            color = palette.accent
+                                        )
+                                    },
+                                    onClick = {
+                                        onToggleShowcaseFullscreen()
                                         showMoreMenu = false
                                     }
                                 )

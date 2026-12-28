@@ -34,12 +34,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
@@ -50,6 +53,7 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Hub
@@ -60,13 +64,17 @@ import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerticalSplit
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -180,6 +188,10 @@ fun ReaderHudOverlay(
     onToggleVolumeKeyTurn: (Boolean) -> Unit = {},
     onUpdateHeaderFooter: ((ReaderHeaderFooterConfig) -> ReaderHeaderFooterConfig) -> Unit = {},
     onExportQuoteCard: (quoteText: String, paperName: String) -> Unit = { _, _ -> },
+    onExportCompletionCard: (summaryText: String, stars: Int) -> Unit = { _, _ -> },
+    onToggleReadingRuler: (Boolean) -> Unit = {},
+    onActivatePanicScreen: () -> Unit = {},
+    onToggleContextualTypesetting: (Boolean) -> Unit = {},
     onDismissTextSelectionDock: () -> Unit = {},
     onAddQuickHighlight: (String) -> Unit = {},
     ttsPronunciationStore: TtsPronunciationStore = remember { TtsPronunciationStore() },
@@ -484,6 +496,91 @@ fun ReaderHudOverlay(
                             onClick = {
                                 moreMenuExpanded = false
                                 onOpenSheet(ReaderSheetMode.NOTES)
+                            }
+                        )
+
+                        HorizontalDivider(color = palette.cardBorder.copy(alpha = 0.5f))
+
+                        // 沉浸工坊 (9 Workshop Tools)
+                        ReaderOverflowMenuItem(
+                            icon = Icons.Rounded.FlashOn,
+                            label = "沉浸工坊 · RSVP 闪电速读",
+                            palette = palette,
+                            onClick = {
+                                moreMenuExpanded = false
+                                onOpenSheet(ReaderSheetMode.RSVP_SPEED_READER)
+                            }
+                        )
+                        ReaderOverflowMenuItem(
+                            icon = Icons.Rounded.Timer,
+                            label = "沉浸工坊 · 专注番茄与阅读尺",
+                            palette = palette,
+                            onClick = {
+                                moreMenuExpanded = false
+                                onOpenSheet(ReaderSheetMode.FOCUS_RITUAL)
+                            }
+                        )
+                        ReaderOverflowMenuItem(
+                            icon = Icons.AutoMirrored.Rounded.ShowChart,
+                            label = "沉浸工坊 · 剧情节奏雷达",
+                            palette = palette,
+                            onClick = {
+                                moreMenuExpanded = false
+                                onOpenSheet(ReaderSheetMode.STORY_PACING)
+                            }
+                        )
+                        ReaderOverflowMenuItem(
+                            icon = Icons.AutoMirrored.Rounded.CompareArrows,
+                            label = "沉浸工坊 · 章节文本对比",
+                            palette = palette,
+                            onClick = {
+                                moreMenuExpanded = false
+                                onOpenSheet(ReaderSheetMode.CHAPTER_DIFF)
+                            }
+                        )
+                        ReaderOverflowMenuItem(
+                            icon = Icons.Rounded.School,
+                            label = "沉浸工坊 · SM-2 间隔复习",
+                            palette = palette,
+                            onClick = {
+                                moreMenuExpanded = false
+                                onOpenSheet(ReaderSheetMode.SPACED_REPETITION)
+                            }
+                        )
+                        ReaderOverflowMenuItem(
+                            icon = Icons.Rounded.AutoStories,
+                            label = "沉浸工坊 · 完本纪念卡",
+                            palette = palette,
+                            onClick = {
+                                moreMenuExpanded = false
+                                onOpenSheet(ReaderSheetMode.BOOK_COMPLETION_CARD)
+                            }
+                        )
+                        ReaderOverflowMenuItem(
+                            icon = Icons.Rounded.VisibilityOff,
+                            label = "沉浸工坊 · 老板键防窥屏",
+                            palette = palette,
+                            onClick = {
+                                moreMenuExpanded = false
+                                onActivatePanicScreen()
+                            }
+                        )
+                        ReaderOverflowMenuItem(
+                            icon = Icons.Rounded.Style,
+                            label = "沉浸工坊 · 语境精排引擎",
+                            palette = palette,
+                            onClick = {
+                                moreMenuExpanded = false
+                                onOpenSheet(ReaderSheetMode.CONTEXTUAL_TYPESETTING)
+                            }
+                        )
+                        ReaderOverflowMenuItem(
+                            icon = Icons.Rounded.Search,
+                            label = "沉浸工坊 · 纸书扫段接力",
+                            palette = palette,
+                            onClick = {
+                                moreMenuExpanded = false
+                                onOpenSheet(ReaderSheetMode.PHYSICAL_BOOK_BRIDGE)
                             }
                         )
                     }
@@ -820,6 +917,67 @@ fun ReaderHudOverlay(
                         ReaderSheetMode.EPUB_ILLUSTRATIONS -> EpubIllustrationGallerySheet(
                             illustrations = state.chapterIllustrations,
                             chapterTitle = state.currentChapterTitle,
+                            onClose = onCloseSheet,
+                            palette = palette
+                        )
+                        ReaderSheetMode.RSVP_SPEED_READER -> RsvpSpeedReaderSheet(
+                            chapterTitle = state.currentChapterTitle,
+                            chapterText = state.currentChapterText,
+                            onClose = onCloseSheet,
+                            palette = palette
+                        )
+                        ReaderSheetMode.FOCUS_RITUAL -> FocusRitualSheet(
+                            readingRulerEnabled = state.isReadingRulerEnabled,
+                            onToggleReadingRuler = onToggleReadingRuler,
+                            onClose = onCloseSheet,
+                            palette = palette
+                        )
+                        ReaderSheetMode.STORY_PACING -> StoryPacingRadarSheet(
+                            chapters = state.chapters,
+                            currentChapterIndex = state.currentChapterIndex,
+                            onJumpChapter = onSelectChapter,
+                            onClose = onCloseSheet,
+                            palette = palette
+                        )
+                        ReaderSheetMode.CHAPTER_DIFF -> {
+                            val prevChapter = state.chapters.getOrNull(state.currentChapterIndex - 1)
+                            ChapterDiffSheet(
+                                currentChapterTitle = state.currentChapterTitle,
+                                currentChapterText = state.currentChapterText,
+                                referenceTitle = prevChapter?.title ?: "基准文本",
+                                referenceText = prevChapter?.content ?: state.currentChapterText,
+                                onClose = onCloseSheet,
+                                palette = palette
+                            )
+                        }
+                        ReaderSheetMode.SPACED_REPETITION -> SpacedRepetitionReviewSheet(
+                            vocabulary = state.vocabularyEntries,
+                            notes = state.notes,
+                            onClose = onCloseSheet,
+                            palette = palette
+                        )
+                        ReaderSheetMode.BOOK_COMPLETION_CARD -> BookCompletionCardSheet(
+                            bookTitle = state.bookTitle,
+                            chapterCount = state.chapters.size,
+                            estimatedWordCount = state.chapters.sumOf { it.content.length }.coerceAtLeast(state.currentChapterText.length),
+                            notesCount = state.notes.size,
+                            defaultQuote = state.notes.firstOrNull()?.paragraphExcerpt
+                                ?: state.currentPageSlice?.plainTextPreview?.take(80)
+                                ?: "",
+                            onExportCompletionCard = onExportCompletionCard,
+                            onClose = onCloseSheet,
+                            palette = palette
+                        )
+                        ReaderSheetMode.CONTEXTUAL_TYPESETTING -> ContextualTypesettingSheet(
+                            enabled = state.contextualTypesettingEnabled,
+                            chapterText = state.currentChapterText,
+                            onToggleEnabled = onToggleContextualTypesetting,
+                            onClose = onCloseSheet,
+                            palette = palette
+                        )
+                        ReaderSheetMode.PHYSICAL_BOOK_BRIDGE -> PhysicalBookBridgeSheet(
+                            chapters = state.chapters,
+                            onJumpHit = onJumpSearchHit,
                             onClose = onCloseSheet,
                             palette = palette
                         )
