@@ -2,6 +2,7 @@ package com.novelreader.app.core.sync
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -11,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class BackgroundBackupChannel(val displayName: String) {
     WEBDAV("WebDAV"),
@@ -92,6 +94,7 @@ class BackgroundBackupCoordinator(
     val state: StateFlow<BackgroundBackupState> = _state.asStateFlow()
 
     private val runningJobs = ConcurrentHashMap<BackgroundBackupChannel, Job>()
+    private val launchLock = Any()
 
     fun setChannelVisible(channel: BackgroundBackupChannel, visible: Boolean) {
         _state.update { cur ->
@@ -122,67 +125,101 @@ class BackgroundBackupCoordinator(
         canCancel: Boolean = true,
         task: suspend (reportProgress: (fraction: Double?, detail: String) -> Unit) -> String
     ): Boolean {
-        if (runningJobs[channel]?.isActive == true) return false
+        val finalized = AtomicBoolean(false)
+        lateinit var job: Job
 
-        _state.update { cur ->
-            cur.copy(
-                activeChannels = cur.activeChannels + channel,
-                primaryChannel = channel,
-                phase = BackgroundBackupPhase.RUNNING,
-                actionLabel = actionLabel,
-                progressFraction = null,
-                statusDetail = initialDetail,
-                canCancel = canCancel,
-                isPillDismissedForCurrentRun = false
-            )
-        }
+        synchronized(launchLock) {
+            if (runningJobs[channel]?.isActive == true) return false
 
-        val job = appScope.launch {
-            try {
-                val successMessage = task { fraction, detail ->
-                    _state.update { cur ->
-                        if (channel !in cur.activeChannels) cur
-                        else cur.copy(
-                            primaryChannel = cur.primaryChannel ?: channel,
-                            progressFraction = fraction?.coerceIn(0.0, 1.0),
-                            statusDetail = detail
+            _state.update { cur ->
+                cur.copy(
+                    activeChannels = cur.activeChannels + channel,
+                    primaryChannel = channel,
+                    phase = BackgroundBackupPhase.RUNNING,
+                    actionLabel = actionLabel,
+                    progressFraction = null,
+                    statusDetail = initialDetail,
+                    canCancel = canCancel,
+                    isPillDismissedForCurrentRun = false
+                )
+            }
+
+            job = appScope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    val successMessage = task { fraction, detail ->
+                        _state.update { cur ->
+                            if (channel !in cur.activeChannels) cur
+                            else cur.copy(
+                                primaryChannel = cur.primaryChannel ?: channel,
+                                progressFraction = fraction?.coerceIn(0.0, 1.0),
+                                statusDetail = detail
+                            )
+                        }
+                    }
+                    if (finalized.compareAndSet(false, true)) {
+                        val result = BackgroundBackupResult(
+                            channel = channel,
+                            actionLabel = actionLabel,
+                            succeeded = true,
+                            cancelled = false,
+                            message = successMessage,
+                            completedAtEpochMs = clockMs()
                         )
+                        finishChannel(channel, job, BackgroundBackupPhase.SUCCEEDED, result)
+                    }
+                } catch (ce: CancellationException) {
+                    if (finalized.compareAndSet(false, true)) {
+                        val result = BackgroundBackupResult(
+                            channel = channel,
+                            actionLabel = actionLabel,
+                            succeeded = false,
+                            cancelled = true,
+                            message = "${channel.displayName}任务已取消",
+                            completedAtEpochMs = clockMs()
+                        )
+                        finishChannel(channel, job, BackgroundBackupPhase.CANCELLED, result)
+                    }
+                    throw ce
+                } catch (t: Throwable) {
+                    if (finalized.compareAndSet(false, true)) {
+                        val result = BackgroundBackupResult(
+                            channel = channel,
+                            actionLabel = actionLabel,
+                            succeeded = false,
+                            cancelled = false,
+                            message = t.message ?: "${channel.displayName}同步失败",
+                            completedAtEpochMs = clockMs()
+                        )
+                        finishChannel(channel, job, BackgroundBackupPhase.FAILED, result)
                     }
                 }
-                val result = BackgroundBackupResult(
-                    channel = channel,
-                    actionLabel = actionLabel,
-                    succeeded = true,
-                    cancelled = false,
-                    message = successMessage,
-                    completedAtEpochMs = clockMs()
-                )
-                finishChannel(channel, BackgroundBackupPhase.SUCCEEDED, result)
-            } catch (ce: CancellationException) {
-                val result = BackgroundBackupResult(
-                    channel = channel,
-                    actionLabel = actionLabel,
-                    succeeded = false,
-                    cancelled = true,
-                    message = "${channel.displayName}任务已取消",
-                    completedAtEpochMs = clockMs()
-                )
-                finishChannel(channel, BackgroundBackupPhase.CANCELLED, result)
-                throw ce
-            } catch (t: Throwable) {
-                val result = BackgroundBackupResult(
-                    channel = channel,
-                    actionLabel = actionLabel,
-                    succeeded = false,
-                    cancelled = false,
-                    message = t.message ?: "${channel.displayName}同步失败",
-                    completedAtEpochMs = clockMs()
-                )
-                finishChannel(channel, BackgroundBackupPhase.FAILED, result)
             }
+
+            // Guarantee state cleanup even if `cancelActive` cancels `job` before the dispatcher starts executing it.
+            job.invokeOnCompletion { cause ->
+                if (finalized.compareAndSet(false, true)) {
+                    val isCancelled = cause == null || cause is CancellationException
+                    val phase = if (isCancelled) BackgroundBackupPhase.CANCELLED else BackgroundBackupPhase.FAILED
+                    val result = BackgroundBackupResult(
+                        channel = channel,
+                        actionLabel = actionLabel,
+                        succeeded = false,
+                        cancelled = isCancelled,
+                        message = if (isCancelled) {
+                            "${channel.displayName}任务已取消"
+                        } else {
+                            cause.message ?: "${channel.displayName}同步失败"
+                        },
+                        completedAtEpochMs = clockMs()
+                    )
+                    finishChannel(channel, job, phase, result)
+                }
+            }
+
+            runningJobs[channel] = job
         }
 
-        runningJobs[channel] = job
+        job.start()
         return true
     }
 
@@ -206,10 +243,11 @@ class BackgroundBackupCoordinator(
 
     private fun finishChannel(
         channel: BackgroundBackupChannel,
+        job: Job,
         terminalPhase: BackgroundBackupPhase,
         result: BackgroundBackupResult
     ) {
-        runningJobs.remove(channel)
+        runningJobs.remove(channel, job)
         _state.update { cur ->
             val remaining = cur.activeChannels - channel
             cur.copy(

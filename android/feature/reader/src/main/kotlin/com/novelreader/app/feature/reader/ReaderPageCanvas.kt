@@ -43,13 +43,16 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.novelreader.app.core.reader.CjkTypographyKernEngine
 import com.novelreader.app.core.reader.PageTurnMode
 import com.novelreader.app.core.reader.PageTurnTuning
 import com.novelreader.app.core.reader.ReaderTextAlignment
@@ -88,6 +91,7 @@ fun ReaderPageSurface(
     val textAlign = when (typography.textAlignment) {
         ReaderTextAlignment.JUSTIFIED -> TextAlign.Justify
         ReaderTextAlignment.LEFT -> TextAlign.Start
+        ReaderTextAlignment.CENTER -> TextAlign.Center
     }
     val lineHeightSp = (typography.fontSize * 1.25f + typography.lineSpacing).sp
 
@@ -153,6 +157,7 @@ fun ReaderPageSurface(
                         fontSizeSp = typography.fontSize,
                         lineHeightSp = lineHeightSp.value,
                         letterSpacingSp = typography.letterSpacing,
+                        cjkEditorialKerningEnabled = typography.cjkEditorialKerningEnabled,
                         fontFamily = fontFamily,
                         textAlign = textAlign,
                         indentFirstLine = typography.firstLineIndentEnabled,
@@ -166,6 +171,7 @@ fun ReaderPageSurface(
                         fontSizeSp = typography.fontSize,
                         lineHeightSp = lineHeightSp.value,
                         letterSpacingSp = typography.letterSpacing,
+                        cjkEditorialKerningEnabled = typography.cjkEditorialKerningEnabled,
                         fontFamily = fontFamily,
                         textAlign = textAlign,
                         indentFirstLine = typography.firstLineIndentEnabled,
@@ -181,6 +187,7 @@ fun ReaderPageSurface(
                     fontSizeSp = typography.fontSize,
                     lineHeightSp = lineHeightSp.value,
                     letterSpacingSp = typography.letterSpacing,
+                    cjkEditorialKerningEnabled = typography.cjkEditorialKerningEnabled,
                     fontFamily = fontFamily,
                     textAlign = textAlign,
                     indentFirstLine = typography.firstLineIndentEnabled,
@@ -226,7 +233,8 @@ private fun ProseColumnText(
     fontFamily: FontFamily,
     textAlign: TextAlign,
     indentFirstLine: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    cjkEditorialKerningEnabled: Boolean = true
 ) {
     val formatted = remember(text, indentFirstLine) {
         if (!indentFirstLine) {
@@ -238,8 +246,27 @@ private fun ProseColumnText(
             }
         }
     }
+    val annotated = remember(formatted, fontSizeSp, letterSpacingSp, cjkEditorialKerningEnabled) {
+        buildAnnotatedString {
+            append(formatted)
+            if (cjkEditorialKerningEnabled) {
+                val spans = CjkTypographyKernEngine.computeEditorialKerns(
+                    text = formatted,
+                    baseLetterSpacingSp = letterSpacingSp,
+                    fontSizeSp = fontSizeSp
+                )
+                for (span in spans) {
+                    addStyle(
+                        style = SpanStyle(letterSpacing = span.effectiveLetterSpacingSp.sp),
+                        start = span.utf16Start,
+                        end = span.utf16EndExclusive
+                    )
+                }
+            }
+        }
+    }
     Text(
-        text = formatted,
+        text = annotated,
         color = textColor,
         style = TextStyle(
             fontFamily = fontFamily,
@@ -263,6 +290,7 @@ fun SimulationCurlPageContainer(
     onTap: (x: Float, y: Float, w: Float, h: Float) -> Unit,
     modifier: Modifier = Modifier,
     onLongPress: () -> Unit = {},
+    onDoubleTap: () -> Unit = {},
     palette: AppSkinPalette = LocalAppSkinPalette.current
 ) {
     val scope = rememberCoroutineScope()
@@ -279,7 +307,8 @@ fun SimulationCurlPageContainer(
                     onTap = { offset ->
                         onTap(offset.x, offset.y, size.width.toFloat(), size.height.toFloat())
                     },
-                    onLongPress = { onLongPress() }
+                    onLongPress = { onLongPress() },
+                    onDoubleTap = { onDoubleTap() }
                 )
             }
             .pointerInput(state.currentChapterIndex, state.currentPageIndex) {
@@ -409,6 +438,7 @@ fun SlidePageContainer(
     onTap: (x: Float, y: Float, w: Float, h: Float) -> Unit,
     modifier: Modifier = Modifier,
     onLongPress: () -> Unit = {},
+    onDoubleTap: () -> Unit = {},
     palette: AppSkinPalette = LocalAppSkinPalette.current
 ) {
     val scope = rememberCoroutineScope()
@@ -423,7 +453,8 @@ fun SlidePageContainer(
                     onTap = { offset ->
                         onTap(offset.x, offset.y, size.width.toFloat(), size.height.toFloat())
                     },
-                    onLongPress = { onLongPress() }
+                    onLongPress = { onLongPress() },
+                    onDoubleTap = { onDoubleTap() }
                 )
             }
             .pointerInput(state.currentChapterIndex, state.currentPageIndex) {
@@ -504,6 +535,7 @@ fun InkSpreadPageContainer(
     onTap: (x: Float, y: Float, w: Float, h: Float) -> Unit,
     modifier: Modifier = Modifier,
     onLongPress: () -> Unit = {},
+    onDoubleTap: () -> Unit = {},
     palette: AppSkinPalette = LocalAppSkinPalette.current
 ) {
     val animProgress = remember { Animatable(1f) }
@@ -532,7 +564,8 @@ fun InkSpreadPageContainer(
                     onTap = { offset ->
                         onTap(offset.x, offset.y, size.width.toFloat(), size.height.toFloat())
                     },
-                    onLongPress = { onLongPress() }
+                    onLongPress = { onLongPress() },
+                    onDoubleTap = { onDoubleTap() }
                 )
             }
     ) {
@@ -590,6 +623,7 @@ fun ScrollStreamContainer(
     onToggleHud: () -> Unit,
     modifier: Modifier = Modifier,
     onLongPress: () -> Unit = {},
+    onDoubleTap: () -> Unit = {},
     palette: AppSkinPalette = LocalAppSkinPalette.current
 ) {
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = state.currentChapterIndex)
@@ -637,7 +671,8 @@ fun ScrollStreamContainer(
             .pointerInput(Unit) {
                 detectTapGestures(
                     onTap = { onToggleHud() },
-                    onLongPress = { onLongPress() }
+                    onLongPress = { onLongPress() },
+                    onDoubleTap = { onDoubleTap() }
                 )
             },
         contentPadding = PaddingValues(

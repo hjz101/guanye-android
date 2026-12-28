@@ -140,6 +140,47 @@ class AppLockController(
         prompt.authenticate(info)
     }
 
+    /**
+     * Prompts biometric / device-credential verification for sensitive sub-areas such as
+     * `藏书暗格（私密书架）`. Falls back cleanly to immediate [onSuccess] when no device lock
+     * is enrolled.
+     */
+    fun authenticateSensitiveAccess(
+        activity: FragmentActivity,
+        title: String = "解锁藏书暗格",
+        subtitle: String = "验证生物识别或设备密码以查看私密书架",
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit = {}
+    ) {
+        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
+            BiometricManager.Authenticators.DEVICE_CREDENTIAL
+        val manager = BiometricManager.from(activity)
+        if (manager.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+            onSuccess()
+            return
+        }
+        val executor = ContextCompat.getMainExecutor(activity)
+        val prompt = BiometricPrompt(
+            activity,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    onSuccess()
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    onError(errString.toString())
+                }
+            }
+        )
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(title)
+            .setSubtitle(subtitle)
+            .setAllowedAuthenticators(authenticators)
+            .build()
+        prompt.authenticate(info)
+    }
+
     companion object {
         private const val PREFS_NAME = "guanye_app_lock_prefs"
         private const val KEY_BIOMETRIC_ENABLED = "biometric_enabled"

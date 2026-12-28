@@ -13,12 +13,15 @@ import kotlinx.coroutines.flow.update
 
 enum class SettingsRoute {
     ROOT,
+    HUB_READING_LAYOUT,
     HUB_SOURCES,
-    HUB_READING_AUDIO,
-    HUB_CLOUD_BACKUP,
-    HUB_AI_SYSTEM,
+    HUB_AUDIO_COMPANION,
+    HUB_RULES_CLEANUP,
+    HUB_CLOUD_STORAGE,
     THEME_STUDIO,
     THEME_ONLINE_STORE,
+    EYE_CARE,
+    SCENE_AUTOMATION,
     BOOK_SOURCES,
     WEBDAV_BACKUP,
     CLOUD_SPACE,
@@ -97,6 +100,34 @@ class ThemeStudioStateHolder(
                 activePackId = if (activate) normalized.id else state.activePackId,
                 statusMessage = "已导入主题：${normalized.name}"
             )
+        }
+    }
+
+    /**
+     * Live-updates an existing built-in or custom [ThemePack] from the 6 in-app Theme Studio visual editors.
+     */
+    fun updatePack(updatedPack: ThemePack) {
+        val normalized = updatedPack.normalized()
+        _uiState.update { state ->
+            val isBuiltInMatch = state.builtInPacks.any { it.id == normalized.id }
+            if (isBuiltInMatch) {
+                state.copy(
+                    builtInPacks = state.builtInPacks.map { if (it.id == normalized.id) normalized else it },
+                    statusMessage = "已应用实时样式修改"
+                )
+            } else {
+                val exists = state.customPacks.any { it.id == normalized.id }
+                val nextCustom = if (exists) {
+                    state.customPacks.map { if (it.id == normalized.id) normalized else it }
+                } else {
+                    state.customPacks + normalized
+                }
+                state.copy(
+                    customPacks = nextCustom,
+                    activePackId = normalized.id,
+                    statusMessage = "已应用实时样式修改"
+                )
+            }
         }
     }
 

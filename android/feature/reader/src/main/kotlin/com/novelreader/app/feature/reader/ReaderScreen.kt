@@ -16,12 +16,14 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -68,6 +70,12 @@ fun ReaderScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenAudiobook: (chapterIndex: Int, charOffset: Int) -> Unit = { _, _ -> },
+    initialEyeCareEnabled: Boolean = false,
+    initialEyeCareWarmth: Float = 0.35f,
+    initialEyeCareDimAlpha: Float = 0f,
+    chapterIllustrations: List<String> = emptyList(),
+    onRefreshChapter: ((chapterIndex: Int) -> Unit)? = null,
+    onExportQuoteCard: (quoteText: String, paperName: String) -> Unit = { _, _ -> },
     palette: AppSkinPalette = LocalAppSkinPalette.current
 ) {
     HideMainDockEffect(active = true)
@@ -75,10 +83,26 @@ fun ReaderScreen(
     val state by controller.state.collectAsState()
     val context = LocalContext.current
 
+    LaunchedEffect(initialEyeCareEnabled, initialEyeCareWarmth, initialEyeCareDimAlpha) {
+        if (initialEyeCareEnabled || initialEyeCareDimAlpha > 0f) {
+            controller.setEyeCare(
+                enabled = initialEyeCareEnabled,
+                warmth = initialEyeCareWarmth,
+                dimAlpha = initialEyeCareDimAlpha
+            )
+        }
+    }
+
+    LaunchedEffect(chapterIllustrations) {
+        controller.setChapterIllustrations(chapterIllustrations)
+    }
+
     BackHandler(enabled = true) {
         when {
+            state.selectedWordText != null -> controller.dismissTextSelectionDock()
             state.selectedParagraphExcerpt != null -> controller.dismissParagraphDock()
             state.activeSheet != ReaderSheetMode.NONE -> controller.closeSheet()
+            state.isSplitCompanionOpen -> controller.setSplitCompanionOpen(false)
             state.isHudVisible -> controller.setHudVisible(false)
             else -> onBack()
         }
@@ -186,6 +210,9 @@ fun ReaderScreen(
                 val onParagraphLongPress: () -> Unit = {
                     controller.selectParagraph(controller.extractFocusedParagraphExcerpt())
                 }
+                val onWordDoubleTap: () -> Unit = {
+                    controller.selectWordForDock(controller.extractSelectedWordSample())
+                }
                 when (state.pageTurnMode) {
                     PageTurnMode.SIMULATION, PageTurnMode.CUSTOM_CURL, PageTurnMode.COVER -> {
                         SimulationCurlPageContainer(
@@ -194,6 +221,7 @@ fun ReaderScreen(
                             onPreviousPage = { controller.previousPage(it) },
                             onTap = { x, y, w, h -> controller.handleTap(x, y, w, h) },
                             onLongPress = onParagraphLongPress,
+                            onDoubleTap = onWordDoubleTap,
                             palette = palette
                         )
                     }
@@ -205,6 +233,7 @@ fun ReaderScreen(
                             onPreviousPage = { controller.previousPage(it) },
                             onTap = { x, y, w, h -> controller.handleTap(x, y, w, h) },
                             onLongPress = onParagraphLongPress,
+                            onDoubleTap = onWordDoubleTap,
                             palette = palette
                         )
                     }
@@ -215,6 +244,7 @@ fun ReaderScreen(
                             onChapterReachedBottom = { controller.onScrollChapterReachedBottom(it) },
                             onToggleHud = { controller.toggleHud() },
                             onLongPress = onParagraphLongPress,
+                            onDoubleTap = onWordDoubleTap,
                             palette = palette
                         )
                     }
@@ -223,6 +253,7 @@ fun ReaderScreen(
                             state = state,
                             onTap = { x, y, w, h -> controller.handleTap(x, y, w, h) },
                             onLongPress = onParagraphLongPress,
+                            onDoubleTap = onWordDoubleTap,
                             palette = palette
                         )
                     }
@@ -235,7 +266,8 @@ fun ReaderScreen(
                                         onTap = { offset ->
                                             controller.handleTap(offset.x, offset.y, size.width.toFloat(), size.height.toFloat())
                                         },
-                                        onLongPress = { onParagraphLongPress() }
+                                        onLongPress = { onParagraphLongPress() },
+                                        onDoubleTap = { onWordDoubleTap() }
                                     )
                                 }
                         ) {
@@ -252,6 +284,37 @@ fun ReaderScreen(
                     }
                 }
             }
+        }
+
+        // Wave 1 Eye-Care Warmth / Dim Overlay (strictly non-intercepting over reading canvas)
+        EyeCareScreenFilterOverlay(
+            enabled = state.eyeCareEnabled,
+            warmthIntensity = state.eyeCareWarmth,
+            dimAlpha = state.eyeCareDimAlpha,
+            palette = palette
+        )
+
+        // Wave 1 Split Companion Pane (`双栏伴读`: 320dp trailing pane on >= 700dp, clean slide-over on phones)
+        if (state.isSplitCompanionOpen) {
+            val paneWidth = if (widthDp >= 700f) 320.dp else (widthDp * 0.84f).coerceAtMost(340f).dp
+            ReaderSplitCompanionPane(
+                state = state,
+                onSendAiPrompt = { controller.sendAiCompanionPrompt(it) },
+                onAddNote = { content -> controller.addNote(content = content) },
+                onOpenFullAiCompanion = {
+                    controller.setSplitCompanionOpen(false)
+                    controller.openSheet(ReaderSheetMode.AI_COMPANION)
+                },
+                onClose = { controller.setSplitCompanionOpen(false) },
+                palette = palette,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(paneWidth)
+                    .fillMaxHeight()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(top = 12.dp, bottom = 12.dp, end = 12.dp)
+            )
         }
 
         // Subtle non-intrusive status toast (silent failover, source switch, offline cache)
@@ -378,6 +441,23 @@ fun ReaderScreen(
             onAddWorldbuilding = { cat, name, summary -> controller.addWorldbuildingEntry(cat, name, summary) },
             onDeleteWorldbuilding = { controller.deleteWorldbuildingEntry(it) },
             onToggleSwipeUpToExit = { controller.setSwipeUpToExitEnabled(it) },
+            onRefreshChapter = {
+                if (onRefreshChapter != null) {
+                    onRefreshChapter(state.currentChapterIndex)
+                }
+                controller.refreshCurrentChapter()
+            },
+            onToggleSplitCompanion = { controller.toggleSplitCompanion() },
+            onUpdateTypography = { transform -> controller.updateTypography(transform) },
+            onUpdateEyeCare = { enabled, warmth -> controller.setEyeCare(enabled = enabled, warmth = warmth) },
+            onToggleVolumeKeyTurn = { controller.setVolumeKeyTurnEnabled(it) },
+            onUpdateHeaderFooter = { transform -> controller.updateHeaderFooter(transform) },
+            onExportQuoteCard = { quote, paper ->
+                onExportQuoteCard(quote, paper)
+                controller.showStatusBanner("已准备导出「$paper」金句卡片")
+            },
+            onDismissTextSelectionDock = { controller.dismissTextSelectionDock() },
+            onAddQuickHighlight = { term -> controller.addQuickHighlightRule(term) },
             palette = palette
         )
     }
@@ -453,7 +533,13 @@ fun ReaderScreen(
     onDeleteWorldbuilding: (String) -> Unit = {},
     onPositionChanged: (chapterIndex: Int, charOffset: Int) -> Unit = { _, _ -> },
     onChapterFinished: (chapterIndex: Int) -> Unit = {},
-    onControllerReady: (ReaderController) -> Unit = {}
+    onControllerReady: (ReaderController) -> Unit = {},
+    initialEyeCareEnabled: Boolean = false,
+    initialEyeCareWarmth: Float = 0.35f,
+    initialEyeCareDimAlpha: Float = 0f,
+    chapterIllustrations: List<String> = emptyList(),
+    onRefreshChapter: ((chapterIndex: Int) -> Unit)? = null,
+    onExportQuoteCard: (quoteText: String, paperName: String) -> Unit = { _, _ -> }
 ) {
     val controller = remember(bookId, chapters) {
         ReaderController(
@@ -506,6 +592,12 @@ fun ReaderScreen(
         controller = controller,
         onBack = onBack,
         onOpenAudiobook = onOpenAudiobook,
+        initialEyeCareEnabled = initialEyeCareEnabled,
+        initialEyeCareWarmth = initialEyeCareWarmth,
+        initialEyeCareDimAlpha = initialEyeCareDimAlpha,
+        chapterIllustrations = chapterIllustrations,
+        onRefreshChapter = onRefreshChapter,
+        onExportQuoteCard = onExportQuoteCard,
         modifier = modifier
     )
 }

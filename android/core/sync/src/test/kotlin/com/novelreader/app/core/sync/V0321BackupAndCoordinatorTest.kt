@@ -326,6 +326,24 @@ class V0321BackupAndCoordinatorTest {
             coordinator.awaitAll()
             assertEquals(BackgroundBackupPhase.CANCELLED, coordinator.state.value.phase)
             assertTrue(coordinator.state.value.lastResult?.cancelled == true)
+            assertFalse(coordinator.isChannelRunning(BackgroundBackupChannel.CLOUD_SPACE))
+            assertFalse(coordinator.state.value.isAnyBackupRunning)
+
+            // Stress-test immediate cancel-before-dispatch race 20 times in a row
+            repeat(20) {
+                val neverComplete = CompletableDeferred<Unit>()
+                assertTrue(
+                    coordinator.launchBackup(BackgroundBackupChannel.LOCAL_TIME_MACHINE, "时光机备份") {
+                        neverComplete.await()
+                        "never"
+                    }
+                )
+                coordinator.cancelActive(BackgroundBackupChannel.LOCAL_TIME_MACHINE)
+                coordinator.awaitAll()
+                assertEquals(BackgroundBackupPhase.CANCELLED, coordinator.state.value.phase)
+                assertFalse(coordinator.isChannelRunning(BackgroundBackupChannel.LOCAL_TIME_MACHINE))
+                assertFalse(coordinator.state.value.isAnyBackupRunning)
+            }
         } finally {
             scope.cancel()
         }

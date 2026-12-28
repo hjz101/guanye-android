@@ -51,14 +51,21 @@ class V21ModelAndMigrationTest {
 
         assertEquals(3, GuanyeDatabase.MIGRATION_3_4.startVersion)
         assertEquals(4, GuanyeDatabase.MIGRATION_3_4.endVersion)
-        assertEquals(3, GuanyeDatabase.ALL_MIGRATIONS.size)
+        assertEquals(4, GuanyeDatabase.MIGRATION_4_5.startVersion)
+        assertEquals(5, GuanyeDatabase.MIGRATION_4_5.endVersion)
+        assertEquals(4, GuanyeDatabase.ALL_MIGRATIONS.size)
 
         GuanyeDatabase.MIGRATION_3_4.migrate(stubDb)
+        GuanyeDatabase.MIGRATION_4_5.migrate(stubDb)
 
         assertTrue(executedSql.any { it.contains("ALTER TABLE `books` ADD COLUMN `contentFileHash` TEXT") })
         assertTrue(executedSql.any { it.contains("CREATE TABLE IF NOT EXISTS `tts_pronunciation_rules`") })
         assertTrue(executedSql.any { it.contains("index_books_contentFileHash") })
         assertTrue(executedSql.any { it.contains("index_bookmarks_bookId_chapterIndex") })
         assertTrue(executedSql.any { it.contains("index_tts_pronunciation_rules_bookId") })
+        assertTrue(executedSql.any { it.contains("ALTER TABLE `books` ADD COLUMN `isPrivate` INTEGER NOT NULL DEFAULT 0") })
+
+        val privateBook = BookEntity(title = "私密书", isPrivate = true)
+        assertTrue(privateBook.isPrivate)
     }
 }

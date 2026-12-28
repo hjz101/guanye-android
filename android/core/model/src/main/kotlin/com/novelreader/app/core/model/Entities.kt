@@ -54,6 +54,8 @@ data class BookEntity(
     val fattenTargetChapters: Int? = null,
     val isPreviewOnly: Boolean? = null,
     val isUpdateCheckDisabled: Boolean? = null,
+    /** When true, book is hidden from main shelf and accessible only inside 藏书暗格 (Private Bookshelf). */
+    val isPrivate: Boolean = false,
     /** Lowercase hex SHA-256 digest of imported local file bytes for duplicate detection. */
     val contentFileHash: String? = null,
     val addedAt: Long = System.currentTimeMillis(),

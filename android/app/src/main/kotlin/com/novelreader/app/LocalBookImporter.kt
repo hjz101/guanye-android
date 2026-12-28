@@ -56,6 +56,41 @@ class LocalBookImporter(
         return file.takeIf { it.isFile }
     }
 
+    /**
+     * Extracts resolved sandboxed image files referenced by an EPUB chapter XHTML (`<img>` / SVG `<image>`).
+     */
+    suspend fun loadEpubChapterIllustrations(book: BookEntity, chapterUrl: String): List<File> =
+        withContext(Dispatchers.IO) {
+            if (book.sourceType != BookSourceType.LOCAL_EPUB || chapterUrl.isBlank()) return@withContext emptyList()
+            val epubDir = File(File(booksRootDir, book.sourceIdentifier.ifBlank { book.id }), "epub")
+            if (!epubDir.isDirectory) return@withContext emptyList()
+            val epubCanonical = epubDir.canonicalFile
+            val parsedUrl = LocalEpubParser.parseChapterUrl(chapterUrl)
+            val xhtmlFile = File(epubCanonical, parsedUrl.filePath).canonicalFile
+            if (!xhtmlFile.path.startsWith(epubCanonical.path + File.separator) || !xhtmlFile.isFile) {
+                return@withContext emptyList()
+            }
+            runCatching {
+                val html = xhtmlFile.readText(StandardCharsets.UTF_8)
+                val chapterParent = xhtmlFile.parentFile ?: epubCanonical
+                val rawSrcs = EPUB_IMG_SRC_REGEX.findAll(html).map { m ->
+                    m.groupValues[1].ifBlank { m.groupValues[2] }
+                }.toList()
+                rawSrcs.mapNotNull { raw ->
+                    val cleaned = raw.substringBefore('#').substringBefore('?').trim()
+                    if (cleaned.isEmpty() || cleaned.startsWith("http://") || cleaned.startsWith("https://")) {
+                        return@mapNotNull null
+                    }
+                    val resolved = File(chapterParent, cleaned).canonicalFile
+                    if (resolved.path.startsWith(epubCanonical.path + File.separator) && resolved.isFile) {
+                        resolved
+                    } else {
+                        null
+                    }
+                }.distinctBy { it.path }
+            }.getOrDefault(emptyList())
+        }
+
     suspend fun loadMangaPageModels(book: BookEntity): List<Any> = withContext(Dispatchers.IO) {
         val chapters = database.chapterDao().getChaptersForBook(book.id)
         if (book.sourceType == BookSourceType.LOCAL_CBZ) {
@@ -409,5 +444,7 @@ class LocalBookImporter(
         private const val NORMALIZED_TXT_FILENAME = "book.txt"
         private const val LOCAL_PDF_FILENAME = "book.pdf"
         private val AUDIO_EXTENSIONS = setOf("mp3", "m4a", "m4b", "aac", "ogg", "opus", "flac", "wav")
+        private val EPUB_IMG_SRC_REGEX =
+            Regex("""(?i)<(?:img|image)\b[^>]*(?:\bsrc|\bxlink:href|\bhref)\s*=\s*(?:"([^"]+)"|'([^']+)')""")
     }
 }

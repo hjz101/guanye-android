@@ -232,6 +232,33 @@ object SettingsSearchCatalog {
             target = SettingsSearchTarget.Route(SettingsRoute.DIAGNOSTIC_LOGS)
         ),
         SettingsSearchItem(
+            id = "eyeCare",
+            title = "护眼色温滤镜与蓝光保护",
+            subtitle = "柔光暖色温强度、蓝光过滤、夜间压暗遮罩与用眼休息提醒",
+            section = "阅读与排版",
+            iconKey = "palette",
+            keywords = listOf("护眼", "色温", "蓝光", "柔光", "压暗", "休息", "eye", "eyecare"),
+            target = SettingsSearchTarget.Route(SettingsRoute.EYE_CARE)
+        ),
+        SettingsSearchItem(
+            id = "sceneAutomation",
+            title = "昼夜场景自动换肤",
+            subtitle = "离线太阳历日出日落或定时段自动切换日间与夜间主题包",
+            section = "阅读与排版",
+            iconKey = "palette",
+            keywords = listOf("自动换肤", "日出", "日落", "太阳历", "定时", "昼夜", "场景", "solar", "scene"),
+            target = SettingsSearchTarget.Route(SettingsRoute.SCENE_AUTOMATION)
+        ),
+        SettingsSearchItem(
+            id = "readingLayoutHub",
+            title = "阅读与排版中心",
+            subtitle = "默认正文排版与字体、护眼滤镜、昼夜自动换肤与大屏布局",
+            section = "阅读与排版",
+            iconKey = "palette",
+            keywords = listOf("阅读中心", "排版中心", "默认排版", "大屏", "双栏"),
+            target = SettingsSearchTarget.Route(SettingsRoute.HUB_READING_LAYOUT)
+        ),
+        SettingsSearchItem(
             id = "sourcesHub",
             title = "书源与书库中心",
             subtitle = "统一管理 Legado 书源、私有 API 与 OPDS 书库",
@@ -241,31 +268,31 @@ object SettingsSearchCatalog {
             target = SettingsSearchTarget.Route(SettingsRoute.HUB_SOURCES)
         ),
         SettingsSearchItem(
-            id = "readingAudioHub",
-            title = "阅读、听书与净化中心",
-            subtitle = "集中配置 TTS 音源、替换高亮规则与离线翻译 OCR",
-            section = "阅读与听书",
+            id = "audioCompanionHub",
+            title = "听书与 AI 伴读中心",
+            subtitle = "集中配置 TTS 听书引擎、AI 伴读与免 GMS 翻译 OCR",
+            section = "听书与 AI 伴读",
             iconKey = "tts",
-            keywords = listOf("阅读中心", "听书中心", "规则中心"),
-            target = SettingsSearchTarget.Route(SettingsRoute.HUB_READING_AUDIO)
+            keywords = listOf("听书中心", "伴读中心", "播客"),
+            target = SettingsSearchTarget.Route(SettingsRoute.HUB_AUDIO_COMPANION)
         ),
         SettingsSearchItem(
-            id = "cloudBackupHub",
-            title = "云空间与备份中心",
-            subtitle = "观页云空间、WebDAV 同步与本地时光机快照",
-            section = "云空间与备份",
+            id = "rulesCleanupHub",
+            title = "排版与净化中心",
+            subtitle = "正文替换与高亮规则、语境精排与网文智能净化",
+            section = "排版与净化",
+            iconKey = "rules",
+            keywords = listOf("规则中心", "净化中心", "语境"),
+            target = SettingsSearchTarget.Route(SettingsRoute.HUB_RULES_CLEANUP)
+        ),
+        SettingsSearchItem(
+            id = "cloudStorageHub",
+            title = "云空间、同步与存储中心",
+            subtitle = "观页云空间、WebDAV 同步、本地时光机、Wi-Fi 传书与离线下载",
+            section = "云空间、同步与存储",
             iconKey = "cloud",
-            keywords = listOf("备份中心", "同步中心"),
-            target = SettingsSearchTarget.Route(SettingsRoute.HUB_CLOUD_BACKUP)
-        ),
-        SettingsSearchItem(
-            id = "aiSystemHub",
-            title = "AI 伴读与系统安全中心",
-            subtitle = "AI 模型配置、隐私锁与诊断日志",
-            section = "AI 伴读与系统",
-            iconKey = "ai",
-            keywords = listOf("系统", "安全", "ai中心"),
-            target = SettingsSearchTarget.Route(SettingsRoute.HUB_AI_SYSTEM)
+            keywords = listOf("备份中心", "同步中心", "wifi", "传书", "离线下载"),
+            target = SettingsSearchTarget.Route(SettingsRoute.HUB_CLOUD_STORAGE)
         )
     )
 

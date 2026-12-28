@@ -38,7 +38,6 @@ import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Bookmark
@@ -51,19 +50,22 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.RecordVoiceOver
-import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VerticalSplit
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -98,9 +100,11 @@ import com.novelreader.app.core.model.WorldbuildingCategory
 import com.novelreader.app.core.reader.InBookSearchHit
 import com.novelreader.app.core.reader.PageTurnMode
 import com.novelreader.app.core.reader.ReaderTheme
+import com.novelreader.app.core.reader.ReaderTypographyConfig
 import com.novelreader.app.core.reader.tts.TtsPronunciationStore
 import com.novelreader.app.core.theme.AppSkinPalette
 import com.novelreader.app.core.theme.LocalAppSkinPalette
+import com.novelreader.app.core.theme.ReaderHeaderFooterConfig
 import com.novelreader.app.core.theme.ThemeColorUtils
 import com.novelreader.app.core.uiglass.AdaptiveLayoutMetrics
 import com.novelreader.app.core.uiglass.LiquidGlassCapsuleButton
@@ -164,6 +168,20 @@ fun ReaderHudOverlay(
     onAddWorldbuilding: (category: WorldbuildingCategory, name: String, summary: String) -> Unit = { _, _, _ -> },
     onDeleteWorldbuilding: (String) -> Unit = {},
     onToggleSwipeUpToExit: (Boolean) -> Unit = {},
+    onRefreshChapter: () -> Unit = {},
+    onToggleSplitCompanion: () -> Unit = {},
+    onUpdateTypography: ((ReaderTypographyConfig) -> ReaderTypographyConfig) -> Unit = { transform ->
+        val updated = transform(state.typography)
+        if (updated.fontSize != state.typography.fontSize) onAdjustFontSize(updated.fontSize - state.typography.fontSize)
+        if (updated.lineSpacing != state.typography.lineSpacing) onAdjustLineSpacing(updated.lineSpacing - state.typography.lineSpacing)
+        if (updated.dualColumnInLandscape != state.typography.dualColumnInLandscape) onToggleDualColumn(updated.dualColumnInLandscape)
+    },
+    onUpdateEyeCare: (enabled: Boolean?, warmth: Float?) -> Unit = { _, _ -> },
+    onToggleVolumeKeyTurn: (Boolean) -> Unit = {},
+    onUpdateHeaderFooter: ((ReaderHeaderFooterConfig) -> ReaderHeaderFooterConfig) -> Unit = {},
+    onExportQuoteCard: (quoteText: String, paperName: String) -> Unit = { _, _ -> },
+    onDismissTextSelectionDock: () -> Unit = {},
+    onAddQuickHighlight: (String) -> Unit = {},
     ttsPronunciationStore: TtsPronunciationStore = remember { TtsPronunciationStore() },
     palette: AppSkinPalette = LocalAppSkinPalette.current
 ) {
@@ -249,6 +267,28 @@ fun ReaderHudOverlay(
                     }
                 }
 
+                // Split Companion (`双栏伴读`) capsule toggle + More (`···`) dropdown menu orb
+                LiquidGlassCapsuleButton(
+                    onClick = onToggleSplitCompanion,
+                    palette = palette,
+                    tint = if (state.isSplitCompanionOpen) palette.accent.copy(alpha = 0.2f) else null,
+                    contentDescription = "双栏伴读"
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VerticalSplit,
+                        contentDescription = null,
+                        tint = if (state.isSplitCompanionOpen) palette.accent else palette.inkPrimary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "双栏伴读",
+                        color = if (state.isSplitCompanionOpen) palette.accent else palette.inkPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = if (state.isSplitCompanionOpen) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
+
                 // Single More (···) dropdown menu orb consolidating all secondary reader tools
                 Box {
                     LiquidGlassIconOrb(
@@ -268,6 +308,33 @@ fun ReaderHudOverlay(
                         onDismissRequest = { moreMenuExpanded = false },
                         containerColor = palette.cardElevated
                     ) {
+                        ReaderOverflowMenuItem(
+                            icon = Icons.Rounded.Headphones,
+                            label = "沉浸听书",
+                            palette = palette,
+                            onClick = {
+                                moreMenuExpanded = false
+                                onOpenAudiobook()
+                            }
+                        )
+                        ReaderOverflowMenuItem(
+                            icon = Icons.Rounded.FormatQuote,
+                            label = "金句卡片",
+                            palette = palette,
+                            onClick = {
+                                moreMenuExpanded = false
+                                onOpenSheet(ReaderSheetMode.QUOTE_CARD)
+                            }
+                        )
+                        ReaderOverflowMenuItem(
+                            icon = Icons.Rounded.Image,
+                            label = if (state.chapterIllustrations.isNotEmpty()) "EPUB 插图画廊 (${state.chapterIllustrations.size})" else "EPUB 插图画廊",
+                            palette = palette,
+                            onClick = {
+                                moreMenuExpanded = false
+                                onOpenSheet(ReaderSheetMode.EPUB_ILLUSTRATIONS)
+                            }
+                        )
                         ReaderOverflowMenuItem(
                             icon = if (state.isCurrentPositionBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
                             label = if (state.isCurrentPositionBookmarked) "取消本页书签" else "添加本页书签",
@@ -463,7 +530,7 @@ fun ReaderHudOverlay(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = "第 ${state.currentPageIndex + 1}/${state.totalPagesInChapter} 页",
+                        text = "第 ${state.currentPageIndex + 1}/${state.totalPagesInChapter} 页 · 约 ${state.estimatedMinutesRemainingInChapter} 分钟",
                         color = palette.inkPrimary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
@@ -534,10 +601,10 @@ fun ReaderHudOverlay(
                         modifier = Modifier.weight(1f)
                     )
                     HudActionTab(
-                        icon = Icons.Rounded.Headphones,
-                        label = "听书",
+                        icon = Icons.Rounded.Refresh,
+                        label = "刷新",
                         selected = false,
-                        onClick = onOpenAudiobook,
+                        onClick = onRefreshChapter,
                         palette = palette,
                         modifier = Modifier.weight(1f)
                     )
@@ -607,14 +674,15 @@ fun ReaderHudOverlay(
                             onClose = onCloseSheet,
                             palette = palette
                         )
-                        ReaderSheetMode.TYPOGRAPHY -> ReaderTypographySheet(
+                        ReaderSheetMode.TYPOGRAPHY -> ReaderTypographyFullSheet(
                             state = state,
-                            onAdjustFontSize = onAdjustFontSize,
-                            onAdjustLineSpacing = onAdjustLineSpacing,
+                            onUpdateTypography = onUpdateTypography,
                             onSelectPageTurnMode = onSelectPageTurnMode,
                             onSelectReaderTheme = onSelectReaderTheme,
-                            onToggleDualColumn = onToggleDualColumn,
+                            onUpdateEyeCare = onUpdateEyeCare,
                             onToggleSwipeUpToExit = onToggleSwipeUpToExit,
+                            onToggleVolumeKeyTurn = onToggleVolumeKeyTurn,
+                            onUpdateHeaderFooter = onUpdateHeaderFooter,
                             onClose = onCloseSheet,
                             palette = palette
                         )
@@ -738,6 +806,23 @@ fun ReaderHudOverlay(
                             onClose = onCloseSheet,
                             palette = palette
                         )
+                        ReaderSheetMode.QUOTE_CARD -> QuoteCardSheet(
+                            bookTitle = state.bookTitle,
+                            chapterTitle = state.currentChapterTitle,
+                            initialQuote = state.selectedParagraphExcerpt
+                                ?: state.currentPageSlice?.plainTextPreview?.take(120)
+                                ?: state.currentPageText.take(120),
+                            onExportQuoteCard = onExportQuoteCard,
+                            onCopyQuote = onCopyParagraph,
+                            onClose = onCloseSheet,
+                            palette = palette
+                        )
+                        ReaderSheetMode.EPUB_ILLUSTRATIONS -> EpubIllustrationGallerySheet(
+                            illustrations = state.chapterIllustrations,
+                            chapterTitle = state.currentChapterTitle,
+                            onClose = onCloseSheet,
+                            palette = palette
+                        )
                         ReaderSheetMode.NONE -> Unit
                     }
                 }
@@ -782,6 +867,56 @@ fun ReaderHudOverlay(
                         onDismissParagraphDock()
                     },
                     onOpenCorrection = { onOpenSheet(ReaderSheetMode.INLINE_CORRECTION) },
+                    palette = palette,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                        .widthIn(max = hudMaxWidth)
+                        .fillMaxWidth()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                )
+            }
+        }
+
+        // 5. Double-Tap / Word Selection Floating Liquid Glass Dock
+        AnimatedVisibility(
+            visible = state.selectedWordText != null,
+            enter = fadeIn() + slideInVertically(initialOffsetY = { it / 2 }),
+            exit = fadeOut() + slideOutVertically(targetOffsetY = { it / 2 }),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            val selectedWord = state.selectedWordText.orEmpty()
+            Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onDismissTextSelectionDock
+                        )
+                )
+                TextSelectionFloatingDock(
+                    selectedWord = selectedWord,
+                    onAskAi = { word ->
+                        onDismissTextSelectionDock()
+                        onSendAiPrompt("请结合当前章节无剧透解读「$word」的含义与上下文关联。")
+                        onOpenSheet(ReaderSheetMode.AI_COMPANION)
+                    },
+                    onCorrection = { onOpenSheet(ReaderSheetMode.INLINE_CORRECTION) },
+                    onOpenCharacter = { onOpenSheet(ReaderSheetMode.CHARACTER_GRAPH) },
+                    onAddHighlight = { word -> onAddQuickHighlight(word) },
+                    onSaveVocabulary = { onOpenSheet(ReaderSheetMode.VOCABULARY) },
+                    onCopy = { word ->
+                        onCopyParagraph(word)
+                        onDismissTextSelectionDock()
+                    },
+                    onClose = onDismissTextSelectionDock,
                     palette = palette,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1439,176 +1574,6 @@ private fun ReaderRulesSheet(
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ReaderTypographySheet(
-    state: ReaderUiState,
-    onAdjustFontSize: (Float) -> Unit,
-    onAdjustLineSpacing: (Float) -> Unit,
-    onSelectPageTurnMode: (PageTurnMode) -> Unit,
-    onSelectReaderTheme: (ReaderTheme) -> Unit,
-    onToggleDualColumn: (Boolean) -> Unit,
-    onToggleSwipeUpToExit: (Boolean) -> Unit,
-    onClose: () -> Unit,
-    palette: AppSkinPalette
-) {
-    val primaryTurnModes = listOf(
-        PageTurnMode.SIMULATION,
-        PageTurnMode.SLIDE,
-        PageTurnMode.SCROLL,
-        PageTurnMode.INK_SPREAD
-    )
-    ReaderSheetFrame(title = "排版与翻页", onClose = onClose, palette = palette) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(text = "字号 ${state.typography.fontSize.roundToInt()}pt", color = palette.inkPrimary, fontSize = 14.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LiquidGlassCapsuleButton(
-                        onClick = { onAdjustFontSize(-1f) },
-                        palette = palette,
-                        contentDescription = "减小字号"
-                    ) {
-                        Icon(Icons.Rounded.Remove, contentDescription = null, tint = palette.inkPrimary)
-                    }
-                    LiquidGlassCapsuleButton(
-                        onClick = { onAdjustFontSize(+1f) },
-                        palette = palette,
-                        contentDescription = "增大字号"
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, tint = palette.inkPrimary)
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(text = "行距 ${state.typography.lineSpacing.roundToInt()}dp", color = palette.inkPrimary, fontSize = 14.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LiquidGlassCapsuleButton(
-                        onClick = { onAdjustLineSpacing(-2f) },
-                        palette = palette,
-                        contentDescription = "减小行距"
-                    ) {
-                        Icon(Icons.Rounded.Remove, contentDescription = null, tint = palette.inkPrimary)
-                    }
-                    LiquidGlassCapsuleButton(
-                        onClick = { onAdjustLineSpacing(+2f) },
-                        palette = palette,
-                        contentDescription = "增大行距"
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, tint = palette.inkPrimary)
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                for (mode in primaryTurnModes) {
-                    val selected = state.pageTurnMode == mode
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 44.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (selected) palette.accent.copy(alpha = 0.18f) else palette.cardSurface)
-                            .border(
-                                width = 1.dp,
-                                color = if (selected) palette.accent else palette.cardBorder,
-                                shape = RoundedCornerShape(14.dp)
-                            )
-                            .clickable { onSelectPageTurnMode(mode) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = mode.displayName,
-                            color = if (selected) palette.accent else palette.inkPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-
-            // Paper theme swatches resolved via ThemeColorUtils.parseHexColor against palette fallback
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                for (theme in ReaderTheme.presetCases) {
-                    val swatchBg = ThemeColorUtils.parseHexColor(theme.backgroundHex) ?: palette.cardSurface
-                    val swatchFg = ThemeColorUtils.parseHexColor(theme.textHex) ?: palette.inkPrimary
-                    val selected = state.typography.theme == theme
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(swatchBg)
-                            .border(
-                                width = if (selected) 2.dp else 1.dp,
-                                color = if (selected) palette.accent else palette.cardBorder,
-                                shape = CircleShape
-                            )
-                            .clickable { onSelectReaderTheme(theme) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(text = theme.displayName.take(1), color = swatchFg, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 44.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(text = "横屏双栏排版", color = palette.inkPrimary, fontSize = 14.sp)
-                Switch(
-                    checked = state.typography.dualColumnInLandscape,
-                    onCheckedChange = onToggleDualColumn,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = palette.primaryButtonFg,
-                        checkedTrackColor = palette.accent,
-                        uncheckedThumbColor = palette.inkSecondary,
-                        uncheckedTrackColor = palette.cardSurface
-                    )
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 44.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(text = "上滑退出阅读", color = palette.inkPrimary, fontSize = 14.sp)
-                Switch(
-                    checked = state.swipeUpToExitEnabled,
-                    onCheckedChange = onToggleSwipeUpToExit,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = palette.primaryButtonFg,
-                        checkedTrackColor = palette.accent,
-                        uncheckedThumbColor = palette.inkSecondary,
-                        uncheckedTrackColor = palette.cardSurface
-                    )
-                )
             }
         }
     }

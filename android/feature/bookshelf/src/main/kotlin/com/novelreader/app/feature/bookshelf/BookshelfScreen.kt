@@ -143,11 +143,19 @@ fun BookshelfScreen(
     onCreateCollection: (String) -> Unit = {},
     onDeleteCollection: (String) -> Unit = {},
     onExportBooklistPoster: (title: String, paper: BooklistPosterPaper, selectedBooks: List<BookEntity>) -> Unit = { _, _, _ -> },
+    privateBookIds: Set<String> = emptySet(),
+    onAuthenticatePrivateShelf: (onSuccess: () -> Unit) -> Unit = { it() },
+    onSetBooksPrivate: (books: List<BookEntity>, isPrivate: Boolean) -> Unit = { _, _ -> },
+    onBatchTogglePin: (books: List<BookEntity>) -> Unit = {},
+    onBatchChangeStatus: (books: List<BookEntity>, status: BookReadingStatus) -> Unit = { _, _ -> },
+    onBatchDeleteBooks: (books: List<BookEntity>) -> Unit = {},
     dockVisibility: DockVisibilityStore? = LocalDockVisibilityStore.current,
     modifier: Modifier = Modifier
 ) {
     val holder = remember { BookshelfStateHolder(initialBooks = books) }
-    LaunchedEffect(books) { holder.setBooks(books) }
+    LaunchedEffect(books, privateBookIds) {
+        holder.setBooks(books, externalPrivateIds = if (privateBookIds.isNotEmpty()) privateBookIds else null)
+    }
     val state by holder.uiState.collectAsState()
     val fallbackFattenHolder = remember { FattenGoalStateHolder() }
     LaunchedEffect(books) { fallbackFattenHolder.syncFromBooks(books) }
@@ -233,6 +241,27 @@ fun BookshelfScreen(
         onCreateCollection = onCreateCollection,
         onDeleteCollection = onDeleteCollection,
         onExportBooklistPoster = onExportBooklistPoster,
+        onToggleBatchEditing = holder::toggleBatchEditing,
+        onExitBatchEditing = holder::exitBatchEditing,
+        onToggleBatchBookSelection = holder::toggleBatchBookSelection,
+        onToggleSelectAllDisplayed = holder::toggleSelectAllDisplayed,
+        onAuthenticatePrivateShelf = onAuthenticatePrivateShelf,
+        onSetBooksPrivate = { targets, isPrivate ->
+            holder.setBooksPrivate(targets.mapTo(mutableSetOf()) { it.id }, isPrivate)
+            onSetBooksPrivate(targets, isPrivate)
+        },
+        onBatchTogglePin = { targets ->
+            holder.batchTogglePin(targets.mapTo(mutableSetOf()) { it.id })
+            onBatchTogglePin(targets)
+        },
+        onBatchChangeStatus = { targets, status ->
+            holder.batchUpdateReadingStatus(targets.mapTo(mutableSetOf()) { it.id }, status)
+            onBatchChangeStatus(targets, status)
+        },
+        onBatchDeleteBooks = { targets ->
+            holder.batchDeleteBooks(targets.mapTo(mutableSetOf()) { it.id })
+            onBatchDeleteBooks(targets)
+        },
         dockVisibility = dockVisibility,
         modifier = modifier
     )
@@ -299,6 +328,15 @@ fun BookshelfScreen(
     onCreateCollection: (String) -> Unit = {},
     onDeleteCollection: (String) -> Unit = {},
     onExportBooklistPoster: (title: String, paper: BooklistPosterPaper, selectedBooks: List<BookEntity>) -> Unit = { _, _, _ -> },
+    onToggleBatchEditing: () -> Unit = {},
+    onExitBatchEditing: () -> Unit = {},
+    onToggleBatchBookSelection: (String) -> Unit = {},
+    onToggleSelectAllDisplayed: () -> Unit = {},
+    onAuthenticatePrivateShelf: (onSuccess: () -> Unit) -> Unit = { it() },
+    onSetBooksPrivate: (books: List<BookEntity>, isPrivate: Boolean) -> Unit = { _, _ -> },
+    onBatchTogglePin: (books: List<BookEntity>) -> Unit = {},
+    onBatchChangeStatus: (books: List<BookEntity>, status: BookReadingStatus) -> Unit = { _, _ -> },
+    onBatchDeleteBooks: (books: List<BookEntity>) -> Unit = {},
     dockVisibility: DockVisibilityStore? = LocalDockVisibilityStore.current,
     modifier: Modifier = Modifier
 ) {
@@ -309,25 +347,33 @@ fun BookshelfScreen(
     var showFattenSheet by remember { mutableStateOf(false) }
     var showCollectionSheet by remember { mutableStateOf(false) }
     var showPosterSheet by remember { mutableStateOf(false) }
+    var showBlindBoxSheet by remember { mutableStateOf(false) }
+    var showPrivateVaultSheet by remember { mutableStateOf(false) }
 
-    val hasAnyBookshelfOverlay = state.isSearchBarVisible ||
+    val hasAnyBookshelfOverlay = state.isBatchEditing ||
+        state.isSearchBarVisible ||
         state.actionSheetBook != null ||
         showOfflineDownloads ||
         showWiFiTransfer ||
         showHealthSheet ||
         showFattenSheet ||
         showCollectionSheet ||
-        showPosterSheet
+        showPosterSheet ||
+        showBlindBoxSheet ||
+        showPrivateVaultSheet
 
     BackHandler(enabled = hasAnyBookshelfOverlay) {
         when {
             state.actionSheetBook != null -> onDismissActionSheet()
+            showPrivateVaultSheet -> showPrivateVaultSheet = false
+            showBlindBoxSheet -> showBlindBoxSheet = false
             showPosterSheet -> showPosterSheet = false
             showCollectionSheet -> showCollectionSheet = false
             showFattenSheet -> showFattenSheet = false
             showHealthSheet -> showHealthSheet = false
             showWiFiTransfer -> showWiFiTransfer = false
             showOfflineDownloads -> showOfflineDownloads = false
+            state.isBatchEditing -> onExitBatchEditing()
             state.isSearchBarVisible -> onDismissSearchBar()
         }
     }
@@ -352,7 +398,12 @@ fun BookshelfScreen(
             onOpenDownloadCenter = { showOfflineDownloads = true },
             onOpenWiFiTransfer = { showWiFiTransfer = true },
             onOpenCollections = { showCollectionSheet = true },
+            onOpenBlindBox = { showBlindBoxSheet = true },
             onOpenFattenGoals = { showFattenSheet = true },
+            onToggleBatchEditing = onToggleBatchEditing,
+            onOpenPrivateVault = {
+                onAuthenticatePrivateShelf { showPrivateVaultSheet = true }
+            },
             onOpenHealthCheck = {
                 showHealthSheet = true
                 onRunHealthScan()
@@ -425,8 +476,16 @@ fun BookshelfScreen(
                                 BookshelfGridBookCard(
                                     book = book,
                                     palette = palette,
-                                    onClick = { onOpenBook(book) },
-                                    onLongClick = { onOpenActionSheet(book) }
+                                    isBatchEditing = state.isBatchEditing,
+                                    isBatchSelected = book.id in state.selectedBatchBookIds,
+                                    onClick = {
+                                        if (state.isBatchEditing) onToggleBatchBookSelection(book.id)
+                                        else onOpenBook(book)
+                                    },
+                                    onLongClick = {
+                                        if (state.isBatchEditing) onToggleBatchBookSelection(book.id)
+                                        else onOpenActionSheet(book)
+                                    }
                                 )
                             }
                         }
@@ -456,8 +515,16 @@ fun BookshelfScreen(
                                 BookshelfListBookRow(
                                     book = book,
                                     palette = palette,
-                                    onClick = { onOpenBook(book) },
-                                    onLongClick = { onOpenActionSheet(book) }
+                                    isBatchEditing = state.isBatchEditing,
+                                    isBatchSelected = book.id in state.selectedBatchBookIds,
+                                    onClick = {
+                                        if (state.isBatchEditing) onToggleBatchBookSelection(book.id)
+                                        else onOpenBook(book)
+                                    },
+                                    onLongClick = {
+                                        if (state.isBatchEditing) onToggleBatchBookSelection(book.id)
+                                        else onOpenActionSheet(book)
+                                    }
                                 )
                             }
                         }
@@ -624,6 +691,49 @@ fun BookshelfScreen(
             )
         }
 
+        // Floating Liquid Glass Batch Edit Action Bar
+        if (state.isBatchEditing) {
+            val selectedTargets = remember(state.allBooks, state.selectedBatchBookIds) {
+                state.allBooks.filter { it.id in state.selectedBatchBookIds }
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(start = 14.dp, end = 14.dp, bottom = 86.dp)
+            ) {
+                BookshelfBatchActionBar(
+                    selectedCount = selectedTargets.size,
+                    totalDisplayedCount = state.displayedBooks.size,
+                    palette = palette,
+                    onSelectAllToggle = onToggleSelectAllDisplayed,
+                    onPinSelected = { onBatchTogglePin(selectedTargets) },
+                    onMoveToPrivateVault = { onSetBooksPrivate(selectedTargets, true) },
+                    onChangeStatus = { status -> onBatchChangeStatus(selectedTargets, status) },
+                    onDeleteSelected = { onBatchDeleteBooks(selectedTargets) },
+                    onFinish = onExitBatchEditing
+                )
+            }
+        }
+
+        if (showBlindBoxSheet) {
+            BookshelfBlindBoxSheet(
+                shelfBooks = state.inShelfBooks,
+                palette = palette,
+                onOpenBook = onOpenBook,
+                onDismiss = { showBlindBoxSheet = false }
+            )
+        }
+
+        if (showPrivateVaultSheet) {
+            PrivateBookshelfSheet(
+                privateBooks = state.privateBooks,
+                palette = palette,
+                onOpenBook = onOpenBook,
+                onUnhideBook = { book -> onSetBooksPrivate(listOf(book), false) },
+                onDismiss = { showPrivateVaultSheet = false }
+            )
+        }
+
         if (showPosterSheet) {
             BooklistPosterSheet(
                 books = state.displayedBooks,
@@ -664,7 +774,10 @@ private fun BookshelfHeader(
     onOpenDownloadCenter: () -> Unit,
     onOpenWiFiTransfer: () -> Unit,
     onOpenCollections: () -> Unit,
+    onOpenBlindBox: () -> Unit,
     onOpenFattenGoals: () -> Unit,
+    onToggleBatchEditing: () -> Unit,
+    onOpenPrivateVault: () -> Unit,
     onOpenHealthCheck: () -> Unit,
     onOpenBooklistPoster: () -> Unit,
     onImportLocalBook: () -> Unit
@@ -1037,6 +1150,13 @@ private fun BookshelfHeader(
                             }
                         )
                         DropdownMenuItem(
+                            text = { Text("书荒盲盒 · 今日抽书", color = palette.inkPrimary) },
+                            onClick = {
+                                showMoreMenu = false
+                                onOpenBlindBox()
+                            }
+                        )
+                        DropdownMenuItem(
                             text = { Text("书架一键体检", color = palette.inkPrimary) },
                             onClick = {
                                 showMoreMenu = false
@@ -1048,6 +1168,30 @@ private fun BookshelfHeader(
                             onClick = {
                                 showMoreMenu = false
                                 onOpenFattenGoals()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (state.isBatchEditing) "完成批量管理" else "批量整理书籍",
+                                    color = if (state.isBatchEditing) palette.accent else palette.inkPrimary
+                                )
+                            },
+                            onClick = {
+                                showMoreMenu = false
+                                onToggleBatchEditing()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (state.privateBooks.isNotEmpty()) "藏书暗格（${state.privateBooks.size}）" else "藏书暗格（私密书架）",
+                                    color = palette.inkPrimary
+                                )
+                            },
+                            onClick = {
+                                showMoreMenu = false
+                                onOpenPrivateVault()
                             }
                         )
                         DropdownMenuItem(
@@ -1160,6 +1304,8 @@ private fun BookshelfHeader(
 private fun BookshelfGridBookCard(
     book: BookEntity,
     palette: AppSkinPalette,
+    isBatchEditing: Boolean = false,
+    isBatchSelected: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -1169,13 +1315,24 @@ private fun BookshelfGridBookCard(
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        BookCoverArtwork(
-            book = book,
-            palette = palette,
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(0.72f)
-        )
+        Box(modifier = Modifier.fillMaxWidth()) {
+            BookCoverArtwork(
+                book = book,
+                palette = palette,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(0.72f)
+            )
+            if (isBatchEditing) {
+                BatchSelectionBadge(
+                    selected = isBatchSelected,
+                    palette = palette,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                )
+            }
+        }
         Text(
             text = book.title,
             fontSize = 13.sp,
@@ -1213,6 +1370,8 @@ private fun BookshelfGridBookCard(
 private fun BookshelfListBookRow(
     book: BookEntity,
     palette: AppSkinPalette,
+    isBatchEditing: Boolean = false,
+    isBatchSelected: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -1229,6 +1388,9 @@ private fun BookshelfListBookRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (isBatchEditing) {
+                BatchSelectionBadge(selected = isBatchSelected, palette = palette)
+            }
             BookCoverArtwork(
                 book = book,
                 palette = palette,

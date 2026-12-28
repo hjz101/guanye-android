@@ -46,6 +46,9 @@ interface BookDao {
 
     @Query("UPDATE books SET unreadChapterCount = :unreadCount, lastFinishedChapterIndex = :lastFinishedIndex WHERE id = :bookId")
     suspend fun updateUnreadState(bookId: String, unreadCount: Int, lastFinishedIndex: Int?)
+
+    @Query("UPDATE books SET isPrivate = :isPrivate WHERE id = :bookId")
+    suspend fun setPrivate(bookId: String, isPrivate: Boolean)
 }
 
 @Dao
@@ -344,7 +347,7 @@ interface TtsPronunciationDao {
         BookCollectionEntity::class,
         TtsPronunciationRuleEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class GuanyeDatabase : RoomDatabase() {
@@ -507,6 +510,12 @@ abstract class GuanyeDatabase : RoomDatabase() {
             }
         }
 
-        val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+        val MIGRATION_4_5: Migration = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `books` ADD COLUMN `isPrivate` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
     }
 }

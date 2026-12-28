@@ -1,6 +1,8 @@
 package com.novelreader.app
 
 import android.app.Application
+import android.content.Context
+import android.content.SharedPreferences
 import androidx.room.Room
 import com.novelreader.app.core.model.BookEntity
 import com.novelreader.app.core.model.BookSourceEntity
@@ -11,6 +13,7 @@ import com.novelreader.app.core.providers.AiEndpointConfig
 import com.novelreader.app.core.providers.AiReadingCompanionService
 import com.novelreader.app.core.providers.AndroidBackstageWebViewFetcher
 import com.novelreader.app.core.providers.AppDiagnosticLogStore
+import com.novelreader.app.core.providers.AudioExcerptClipStore
 import com.novelreader.app.core.providers.BilingualDiskCache
 import com.novelreader.app.core.providers.BilingualTranslatorConfig
 import com.novelreader.app.core.providers.BooklistPlazaService
@@ -31,6 +34,7 @@ import com.novelreader.app.core.providers.LegadoProvider
 import com.novelreader.app.core.providers.MangaOfflineCacheManager
 import com.novelreader.app.core.providers.OfflineDownloadManager
 import com.novelreader.app.core.providers.OpenAiCompatibleTranslator
+import com.novelreader.app.core.providers.QingYueTtsRuntimeBridge
 import com.novelreader.app.core.providers.SilentFailoverTracker
 import com.novelreader.app.core.providers.SourceCircuitBreakerStore
 import com.novelreader.app.core.providers.SpoilerFreeRecallService
@@ -44,10 +48,14 @@ import com.novelreader.app.core.sync.WebDAVBackgroundSyncWorker
 import com.novelreader.app.core.theme.AppAppearanceMode
 import com.novelreader.app.core.theme.CustomFontRegistry
 import com.novelreader.app.core.theme.ExternalThemeImportAdapter
+import com.novelreader.app.core.theme.EyeCareSettingsConfig
+import com.novelreader.app.core.theme.SceneAutomationConfig
+import com.novelreader.app.core.theme.SolarTimeCalculator
 import com.novelreader.app.core.theme.ThemeAssetStore
 import com.novelreader.app.core.theme.ThemeLiveBridgeCoordinator
 import com.novelreader.app.core.theme.ThemeLiveBridgeStore
 import com.novelreader.app.core.theme.ThemePack
+import com.novelreader.app.core.theme.ThemePackJson
 import com.novelreader.app.core.theme.ThemeStoreClient
 import com.novelreader.app.feature.bookshelf.WiFiReceivedFileUi
 import com.novelreader.app.feature.bookshelf.WiFiTransferStateHolder
@@ -69,7 +77,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToString
 import java.io.File
+import java.time.ZonedDateTime
 import java.util.UUID
 
 class GuanyeApp : Application() {
@@ -196,8 +206,24 @@ class GuanyeApp : Application() {
     lateinit var backgroundBackupCoordinator: BackgroundBackupCoordinator
         private set
 
+    lateinit var audioExcerptClipStore: AudioExcerptClipStore
+        private set
+
+    lateinit var qingYueTtsRuntimeBridge: QingYueTtsRuntimeBridge
+        private set
+
+    private lateinit var uxPrefs: SharedPreferences
+
+    private val _eyeCareConfig = MutableStateFlow(EyeCareSettingsConfig.DEFAULT)
+    val eyeCareConfig: StateFlow<EyeCareSettingsConfig> = _eyeCareConfig.asStateFlow()
+
+    private val _sceneAutomationConfig = MutableStateFlow(SceneAutomationConfig.DEFAULT)
+    val sceneAutomationConfig: StateFlow<SceneAutomationConfig> = _sceneAutomationConfig.asStateFlow()
+
     override fun onCreate() {
         super.onCreate()
+        uxPrefs = getSharedPreferences("guanye_ux_prefs", Context.MODE_PRIVATE)
+        loadPersistedUxConfigs()
         diagnosticLogStore = AppDiagnosticLogStore(maxEntries = 500)
         openDatabaseSafely()
         diagnosticLogStore.info(DiagnosticLogCategory.SYSTEM, "观页应用初始化完成（v0.3.21 · Zero-GMS）")
@@ -227,6 +253,8 @@ class GuanyeApp : Application() {
 
         credentialStore = AndroidKeystoreCredentialStore(applicationContext)
         legadoCookieJar = LegadoCookieJar()
+        qingYueTtsRuntimeBridge = QingYueTtsRuntimeBridge(cookieJar = legadoCookieJar)
+        audioExcerptClipStore = AudioExcerptClipStore(File(filesDir, "AudioExcerpts"))
         legadoNetworkClient = LegadoNetworkClient(
             cookieJar = legadoCookieJar,
             webViewFetcher = AndroidBackstageWebViewFetcher(applicationContext)
@@ -301,7 +329,9 @@ class GuanyeApp : Application() {
             context = applicationContext,
             database = database,
             credentialStore = credentialStore,
-            themeStudioStateHolder = themeStudioStateHolder
+            themeStudioStateHolder = themeStudioStateHolder,
+            eyeCareProvider = { _eyeCareConfig.value },
+            onRestoreEyeCare = { updateEyeCareConfig(it) }
         )
         WebDAVBackgroundSyncWorker.registeredHost = syncCoordinator
 
@@ -347,6 +377,49 @@ class GuanyeApp : Application() {
 
         widgetSnapshotStore = ReadingWidgetSnapshotStore.forContext(applicationContext)
         liveNotificationManager = GuanyeLiveNotificationManager(applicationContext)
+        applySceneAutomationIfNeeded()
+    }
+
+    private fun loadPersistedUxConfigs() {
+        uxPrefs.getString("eye_care_json", null)?.let { raw ->
+            runCatching { ThemePackJson.decodeFromString(EyeCareSettingsConfig.serializer(), raw) }
+                .getOrNull()
+                ?.let { _eyeCareConfig.value = it.normalized() }
+        }
+        uxPrefs.getString("scene_auto_json", null)?.let { raw ->
+            runCatching { ThemePackJson.decodeFromString(SceneAutomationConfig.serializer(), raw) }
+                .getOrNull()
+                ?.let { _sceneAutomationConfig.value = it.normalized() }
+        }
+    }
+
+    fun updateEyeCareConfig(config: EyeCareSettingsConfig) {
+        val normalized = config.normalized()
+        _eyeCareConfig.value = normalized
+        uxPrefs.edit()
+            .putString("eye_care_json", ThemePackJson.encodeToString(normalized))
+            .apply()
+    }
+
+    fun updateSceneAutomationConfig(config: SceneAutomationConfig) {
+        val normalized = config.normalized()
+        _sceneAutomationConfig.value = normalized
+        uxPrefs.edit()
+            .putString("scene_auto_json", ThemePackJson.encodeToString(normalized))
+            .apply()
+        applySceneAutomationIfNeeded()
+    }
+
+    fun applySceneAutomationIfNeeded() {
+        val cfg = _sceneAutomationConfig.value
+        if (!cfg.isEnabled) return
+        val now = ZonedDateTime.now()
+        val nowMinute = now.hour * 60 + now.minute
+        val isNightSolar = SolarTimeCalculator.isNight(dateTime = now)
+        val targetPackId = cfg.resolveTargetPackId(nowMinute = nowMinute, isNightSolar = isNightSolar)
+        if (!targetPackId.isNullOrBlank()) {
+            themeStudioStateHolder.selectPack(targetPackId)
+        }
     }
 
     fun currentAiEndpointConfig(): AiEndpointConfig {
@@ -476,7 +549,9 @@ class GuanyeApp : Application() {
             context = applicationContext,
             database = database,
             credentialStore = credentialStore,
-            themeStudioStateHolder = themeStudioStateHolder
+            themeStudioStateHolder = themeStudioStateHolder,
+            eyeCareProvider = { _eyeCareConfig.value },
+            onRestoreEyeCare = { updateEyeCareConfig(it) }
         )
         WebDAVBackgroundSyncWorker.registeredHost = syncCoordinator
         _databaseEpoch.value += 1

@@ -117,7 +117,10 @@ import com.novelreader.app.core.theme.JournalWidgetCodec
 import com.novelreader.app.core.theme.JournalWidgetDefinition
 import com.novelreader.app.core.theme.LocalAppSkinPalette
 import com.novelreader.app.core.theme.ProvideAppSkinPalette
+import com.novelreader.app.core.theme.ThemeArchiveService
 import com.novelreader.app.core.theme.ThemeColorUtils
+import com.novelreader.app.core.theme.ThemePack
+import com.novelreader.app.core.theme.ThemePackEditorHelpers
 import com.novelreader.app.core.theme.ThemeStoreCatalogItem
 import com.novelreader.app.core.theme.ThemeStoreResourceKind
 import com.novelreader.app.core.uiglass.AdaptiveGlassNavigationScaffold
@@ -432,6 +435,8 @@ private fun GuanyeMainContent(
 
     val lockState by app.appLockController.state.collectAsState()
     val backupState by app.backgroundBackupCoordinator.state.collectAsState()
+    val eyeCareConfig by app.eyeCareConfig.collectAsState()
+    val sceneAutomationConfig by app.sceneAutomationConfig.collectAsState()
     val books by app.database.bookDao().observeBookshelf().collectAsState(initial = emptyList())
     val bookSources by app.database.bookSourceDao().observeAll().collectAsState(initial = emptyList())
     val readingSessions by app.database.readingSessionDao().observeAll().collectAsState(initial = emptyList())
@@ -705,6 +710,7 @@ private fun GuanyeMainContent(
     var mediaSession by remember { mutableStateOf<ActiveMediaSession?>(null) }
     var pendingBackupPassword by remember { mutableStateOf<String?>(null) }
     var pendingTextExportContent by remember { mutableStateOf<String?>(null) }
+    var pendingExportThemePack by remember { mutableStateOf<ThemePack?>(null) }
 
     val aggregatedSearchHolder = remember { AggregatedSearchStateHolder() }
     val aggregatedSearchState by aggregatedSearchHolder.uiState.collectAsState()
@@ -1219,6 +1225,65 @@ private fun GuanyeMainContent(
         }
     }
 
+    val importWallpaperLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch(Dispatchers.IO) {
+                runCatching {
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: return@launch
+                    val savedFilename = app.themeAssetStore.saveImage(bytes)
+                    val active = app.themeStudioStateHolder.uiState.value.activePack
+                    val updated = if (palette.isDarkAppearance) {
+                        ThemePackEditorHelpers.withBackgroundConfig(
+                            pack = active,
+                            darkImageFilename = savedFilename
+                        )
+                    } else {
+                        ThemePackEditorHelpers.withBackgroundConfig(
+                            pack = active,
+                            lightImageFilename = savedFilename
+                        )
+                    }
+                    withContext(Dispatchers.Main) {
+                        app.themeStudioStateHolder.updatePack(updated)
+                    }
+                }.onSuccess {
+                    app.diagnosticLogStore.info(DiagnosticLogCategory.THEME, "已导入自定义主题壁纸")
+                }.onFailure { err ->
+                    app.diagnosticLogStore.error(DiagnosticLogCategory.THEME, "壁纸导入失败：${err.message}")
+                }
+            }
+        }
+    }
+
+    val exportThemePackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        val pack = pendingExportThemePack
+        pendingExportThemePack = null
+        if (uri != null && pack != null) {
+            scope.launch(Dispatchers.IO) {
+                runCatching {
+                    val tempFile = File(context.cacheDir, "export_${UUID.randomUUID()}.qtheme")
+                    try {
+                        ThemeArchiveService.exportArchive(pack, app.themeAssetStore, tempFile)
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            tempFile.inputStream().use { input -> input.copyTo(out) }
+                        } ?: throw IllegalStateException("无法写入主题导出路径")
+                    } finally {
+                        tempFile.delete()
+                    }
+                }.onSuccess {
+                    app.diagnosticLogStore.info(DiagnosticLogCategory.THEME, "已导出主题包：${pack.name}.qtheme")
+                }.onFailure { err ->
+                    app.diagnosticLogStore.error(DiagnosticLogCategory.THEME, "主题导出失败：${err.message}")
+                }
+            }
+        }
+    }
+
     val importWidgetLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -1606,6 +1671,44 @@ private fun GuanyeMainContent(
                                     }
                                     pendingTextExportContent = md
                                     exportTextFileLauncher.launch("guanye-booklist.md")
+                                },
+                                privateBookIds = remember(books) {
+                                    books.filter { it.isPrivate }.mapTo(mutableSetOf()) { it.id }
+                                },
+                                onAuthenticatePrivateShelf = { onUnlocked ->
+                                    app.appLockController.authenticateSensitiveAccess(
+                                        activity = activity,
+                                        onSuccess = onUnlocked
+                                    )
+                                },
+                                onSetBooksPrivate = { targets, isPrivate ->
+                                    scope.launch(Dispatchers.IO) {
+                                        targets.forEach { target ->
+                                            app.database.bookDao().setPrivate(target.id, isPrivate)
+                                        }
+                                    }
+                                },
+                                onBatchTogglePin = { targets ->
+                                    scope.launch(Dispatchers.IO) {
+                                        val nextPinned = targets.any { !it.isPinned }
+                                        targets.forEach { target ->
+                                            app.database.bookDao().upsert(target.copy(isPinned = nextPinned))
+                                        }
+                                    }
+                                },
+                                onBatchChangeStatus = { targets, status ->
+                                    scope.launch(Dispatchers.IO) {
+                                        targets.forEach { target ->
+                                            app.database.bookDao().upsert(target.copy(readingStatusRaw = status.rawValue))
+                                        }
+                                    }
+                                },
+                                onBatchDeleteBooks = { targets ->
+                                    scope.launch(Dispatchers.IO) {
+                                        targets.forEach { target ->
+                                            app.database.bookDao().deleteById(target.id)
+                                        }
+                                    }
                                 },
                                 dockVisibility = dockVisibility
                             )
@@ -2382,6 +2485,27 @@ private fun GuanyeMainContent(
                                     clipboard?.setPrimaryClip(ClipData.newPlainText("观页云空间工作台", url))
                                     cloudStatusBanner = "已复制电脑端网页工作台链接"
                                 },
+                                onUpdateThemePack = { updated ->
+                                    app.themeStudioStateHolder.updatePack(updated)
+                                },
+                                onImportWallpaper = {
+                                    importWallpaperLauncher.launch(arrayOf("image/*"))
+                                },
+                                onExportThemePack = { pack ->
+                                    pendingExportThemePack = pack
+                                    val safe = NotesAndVocabularyExporter.sanitizeFilename(pack.name)
+                                    exportThemePackLauncher.launch("$safe.qtheme")
+                                },
+                                eyeCareConfig = eyeCareConfig,
+                                onEyeCareConfigChanged = { cfg ->
+                                    app.updateEyeCareConfig(cfg)
+                                },
+                                sceneAutomationConfig = sceneAutomationConfig,
+                                onSceneAutomationConfigChanged = { cfg ->
+                                    app.updateSceneAutomationConfig(cfg)
+                                },
+                                onOpenWiFiTransfer = { selectTab(RootTab.BOOKSHELF) },
+                                onOpenOfflineDownloads = { selectTab(RootTab.BOOKSHELF) },
                                 todayReadingMinutes = journalMiniStats.first,
                                 streakDays = journalMiniStats.second,
                                 last7DayMinutes = journalMiniStats.third,
@@ -2602,6 +2726,24 @@ private fun GuanyeMainContent(
                         val bookWorldbuilding by app.database.worldbuildingDao()
                             .observeForBook(session.book.id)
                             .collectAsState(initial = emptyList())
+                        var currentReaderChapterIndex by remember(session.book.id) {
+                            mutableIntStateOf(session.initialChapterIndex)
+                        }
+                        var chapterIllustrationPaths by remember(session.book.id) {
+                            mutableStateOf<List<String>>(emptyList())
+                        }
+                        LaunchedEffect(session.book.id, currentReaderChapterIndex) {
+                            if (session.book.sourceType == BookSourceType.LOCAL_EPUB) {
+                                val chapterUrl = session.chapters
+                                    .firstOrNull { it.index == currentReaderChapterIndex }
+                                    ?.url
+                                    .orEmpty()
+                                val files = app.localBookImporter.loadEpubChapterIllustrations(session.book, chapterUrl)
+                                chapterIllustrationPaths = files.map { it.absolutePath }
+                            } else {
+                                chapterIllustrationPaths = emptyList()
+                            }
+                        }
 
                         val alternateOptions = remember(bookSources, session.book) {
                             bookSources.filter { it.enabled && it.sourceURL != session.book.sourceIdentifier }
@@ -2868,6 +3010,7 @@ private fun GuanyeMainContent(
                                 scope.launch(Dispatchers.IO) { app.database.worldbuildingDao().deleteById(id) }
                             },
                             onPositionChanged = { chapterIndex, charOffset ->
+                                currentReaderChapterIndex = chapterIndex
                                 scope.launch(Dispatchers.IO) {
                                     app.database.bookDao().updateReadingPosition(
                                         bookId = session.book.id,
@@ -2890,7 +3033,34 @@ private fun GuanyeMainContent(
                                     app.database.bookDao().upsert(updated)
                                 }
                             },
-                            onControllerReady = onActiveReaderControllerChanged
+                            onControllerReady = onActiveReaderControllerChanged,
+                            initialEyeCareEnabled = eyeCareConfig.isEnabled,
+                            initialEyeCareWarmth = eyeCareConfig.warmthIntensity,
+                            initialEyeCareDimAlpha = eyeCareConfig.effectiveDimOverlayAlpha,
+                            chapterIllustrations = chapterIllustrationPaths,
+                            onRefreshChapter = { chIdx ->
+                                scope.launch(Dispatchers.IO) {
+                                    if (session.book.isOnlineNovel) {
+                                        val existing = app.database.chapterDao().getChapterByIndex(session.book.id, chIdx)
+                                        if (existing != null) {
+                                            app.database.chapterDao().updateCachedContent(existing.id, null)
+                                        }
+                                    }
+                                    app.diagnosticLogStore.info(
+                                        DiagnosticLogCategory.READER,
+                                        "刷新章节内容：《${session.book.title}》第 ${chIdx + 1} 章"
+                                    )
+                                }
+                            },
+                            onExportQuoteCard = { quoteText, paperName ->
+                                pendingTextExportContent = buildString {
+                                    appendLine("「$quoteText」")
+                                    appendLine()
+                                    appendLine("—— 《${session.book.title}》 · ${session.book.author}（$paperName）")
+                                }
+                                val safe = NotesAndVocabularyExporter.sanitizeFilename(session.book.title)
+                                exportTextFileLauncher.launch("$safe-quote.txt")
+                            }
                         )
                     }
 

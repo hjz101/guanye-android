@@ -26,10 +26,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Delete
@@ -39,10 +41,15 @@ import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.RemoveRedEye
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material.icons.rounded.Tablet
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -75,8 +82,10 @@ import com.novelreader.app.core.model.HighlightRuleEntity
 import com.novelreader.app.core.model.ReplaceRuleEntity
 import com.novelreader.app.core.theme.AppAppearanceMode
 import com.novelreader.app.core.theme.AppSkinPalette
+import com.novelreader.app.core.theme.EyeCareSettingsConfig
 import com.novelreader.app.core.theme.ImportedFont
 import com.novelreader.app.core.theme.LocalAppSkinPalette
+import com.novelreader.app.core.theme.SceneAutomationConfig
 import com.novelreader.app.core.theme.ThemePack
 import com.novelreader.app.core.uiglass.CapsuleShape
 import com.novelreader.app.core.uiglass.DockVisibilityStore
@@ -129,6 +138,10 @@ fun SettingsScreen(
         onImportFontFile = onImportFontFile,
         onDeleteFont = { id ->
             holder.removeImportedFont(id)
+            onThemeStateChanged(holder.uiState.value)
+        },
+        onUpdateThemePack = { updated ->
+            holder.updatePack(updated)
             onThemeStateChanged(holder.uiState.value)
         },
         onOpenSection = onOpenSection,
@@ -226,12 +239,26 @@ fun SettingsScreen(
     onCancelBackgroundBackup: () -> Unit = {},
     onDeleteCloudSnapshot: () -> Unit = {},
     onCopyCloudWorkspaceUrl: (String) -> Unit = {},
+    onUpdateThemePack: (ThemePack) -> Unit = {},
+    onImportWallpaper: () -> Unit = {},
+    onExportThemePack: (ThemePack) -> Unit = {},
+    eyeCareConfig: EyeCareSettingsConfig = EyeCareSettingsConfig.DEFAULT,
+    onEyeCareConfigChanged: (EyeCareSettingsConfig) -> Unit = {},
+    sceneAutomationConfig: SceneAutomationConfig = SceneAutomationConfig(),
+    onSceneAutomationConfigChanged: (SceneAutomationConfig) -> Unit = {},
+    onOpenWiFiTransfer: () -> Unit = { onOpenSection("wifiTransfer") },
+    onOpenOfflineDownloads: () -> Unit = { onOpenSection("offlineDownloads") },
+    onOpenDefaultTypography: () -> Unit = { onOpenSection("defaultTypography") },
+    onOpenTabletLayout: () -> Unit = { onOpenSection("tabletLayout") },
     dockVisibility: DockVisibilityStore? = LocalDockVisibilityStore.current,
     modifier: Modifier = Modifier
 ) {
     var route by rememberSaveable { mutableStateOf(SettingsRoute.ROOT) }
     var parentRoute by rememberSaveable { mutableStateOf(SettingsRoute.ROOT) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var localEyeCare by remember(eyeCareConfig) { mutableStateOf(eyeCareConfig) }
+    var localSceneAuto by remember(sceneAutomationConfig) { mutableStateOf(sceneAutomationConfig) }
+    val privacyState by privacyLockStateHolder.uiState.collectAsState()
 
     fun navigateTo(target: SettingsRoute, from: SettingsRoute = SettingsRoute.ROOT) {
         parentRoute = from
@@ -241,10 +268,11 @@ fun SettingsScreen(
     fun navigateBack() {
         route = when (route) {
             SettingsRoute.ROOT -> SettingsRoute.ROOT
+            SettingsRoute.HUB_READING_LAYOUT,
             SettingsRoute.HUB_SOURCES,
-            SettingsRoute.HUB_READING_AUDIO,
-            SettingsRoute.HUB_CLOUD_BACKUP,
-            SettingsRoute.HUB_AI_SYSTEM -> SettingsRoute.ROOT
+            SettingsRoute.HUB_AUDIO_COMPANION,
+            SettingsRoute.HUB_RULES_CLEANUP,
+            SettingsRoute.HUB_CLOUD_STORAGE -> SettingsRoute.ROOT
             SettingsRoute.THEME_ONLINE_STORE ->
                 if (parentRoute == SettingsRoute.THEME_STUDIO) SettingsRoute.THEME_STUDIO else SettingsRoute.ROOT
             else -> if (parentRoute != route) parentRoute else SettingsRoute.ROOT
@@ -266,11 +294,57 @@ fun SettingsScreen(
     val enabledSourcesCount = remember(bookSources) { bookSources.count { it.enabled } }
 
     when (route) {
+        SettingsRoute.HUB_READING_LAYOUT -> {
+            HideMainDockEffect(active = true, dockVisibility = dockVisibility)
+            SettingsLevel2BentoHubScreen(
+                title = "阅读与排版",
+                subtitle = "默认正文排版 · 护眼色温滤镜 · 昼夜场景自动换肤 · 大屏布局",
+                glaze = SettingsBentoGlaze.PARCHMENT_AMBER,
+                palette = palette,
+                onBack = { navigateBack() },
+                items = listOf(
+                    BentoHubEntry(
+                        icon = Icons.Rounded.TextFields,
+                        title = "默认正文排版与字体",
+                        subtitle = "自定义字体、中文精排与主题默认字号预设",
+                        glaze = SettingsBentoGlaze.PARCHMENT_AMBER,
+                        onClick = {
+                            onOpenDefaultTypography()
+                            navigateTo(SettingsRoute.THEME_STUDIO, from = SettingsRoute.HUB_READING_LAYOUT)
+                        }
+                    ),
+                    BentoHubEntry(
+                        icon = Icons.Rounded.RemoveRedEye,
+                        title = "护眼色温滤镜",
+                        subtitle = if (localEyeCare.isEnabled) "已开启 · 暖色温 ${(localEyeCare.warmthIntensity * 100).toInt()}%" else "未开启 · 柔光蓝光过滤与专注提醒",
+                        glaze = SettingsBentoGlaze.PARCHMENT_AMBER,
+                        onClick = { navigateTo(SettingsRoute.EYE_CARE, from = SettingsRoute.HUB_READING_LAYOUT) }
+                    ),
+                    BentoHubEntry(
+                        icon = Icons.Rounded.WbSunny,
+                        title = "昼夜场景自动换肤",
+                        subtitle = if (localSceneAuto.isEnabled) "${localSceneAuto.mode.displayName} · 自动日夜主题切换" else "离线太阳历 / 定时自动换肤",
+                        glaze = SettingsBentoGlaze.ROSE_ACCENT,
+                        onClick = { navigateTo(SettingsRoute.SCENE_AUTOMATION, from = SettingsRoute.HUB_READING_LAYOUT) }
+                    ),
+                    BentoHubEntry(
+                        icon = Icons.Rounded.Tablet,
+                        title = "大屏与交互布局",
+                        subtitle = "折叠屏 / 平板左侧液态导航栏与横屏双栏排版",
+                        glaze = SettingsBentoGlaze.SKY_SLATE,
+                        onClick = onOpenTabletLayout
+                    )
+                ),
+                modifier = modifier
+            )
+            return
+        }
+
         SettingsRoute.HUB_SOURCES -> {
             HideMainDockEffect(active = true, dockVisibility = dockVisibility)
             SettingsLevel2BentoHubScreen(
                 title = "书源与书库",
-                subtitle = "Legado 3.0 开源书源 · 私有 API · OPDS 1.2",
+                subtitle = "Legado 3.0 开源书源 · 私有书库 OPDS · 自有后端 API",
                 glaze = SettingsBentoGlaze.CELADON_JADE,
                 palette = palette,
                 onBack = { navigateBack() },
@@ -283,9 +357,16 @@ fun SettingsScreen(
                         onClick = { navigateTo(SettingsRoute.BOOK_SOURCES, from = SettingsRoute.HUB_SOURCES) }
                     ),
                     BentoHubEntry(
+                        icon = Icons.AutoMirrored.Rounded.MenuBook,
+                        title = "私有书库 OPDS",
+                        subtitle = "连接 Calibre-Web、Komga、Kavita 私有书架",
+                        glaze = SettingsBentoGlaze.CELADON_JADE,
+                        onClick = { navigateTo(SettingsRoute.CUSTOM_API_OPDS, from = SettingsRoute.HUB_SOURCES) }
+                    ),
+                    BentoHubEntry(
                         icon = Icons.Rounded.Share,
-                        title = "自有后端 API & OPDS",
-                        subtitle = "REST 端点 + Bearer Token · Calibre / Komga / Kavita",
+                        title = "自有后端 API",
+                        subtitle = "REST 端点 + Bearer Token 鉴权接口",
                         glaze = SettingsBentoGlaze.SKY_SLATE,
                         onClick = { navigateTo(SettingsRoute.CUSTOM_API_OPDS, from = SettingsRoute.HUB_SOURCES) }
                     )
@@ -295,35 +376,35 @@ fun SettingsScreen(
             return
         }
 
-        SettingsRoute.HUB_READING_AUDIO -> {
+        SettingsRoute.HUB_AUDIO_COMPANION -> {
             HideMainDockEffect(active = true, dockVisibility = dockVisibility)
             SettingsLevel2BentoHubScreen(
-                title = "阅读与听书",
-                subtitle = "TTS 听书音源 · 正文净化高亮 · 免 GMS 翻译与 OCR",
-                glaze = SettingsBentoGlaze.PARCHMENT_AMBER,
+                title = "听书与 AI 伴读",
+                subtitle = "TTS 听书引擎 · AI 伴读配置 · 免 GMS 翻译与 OCR",
+                glaze = SettingsBentoGlaze.TWILIGHT_INDIGO,
                 palette = palette,
                 onBack = { navigateBack() },
                 items = listOf(
                     BentoHubEntry(
                         icon = Icons.Rounded.GraphicEq,
-                        title = "TTS 听书引擎与发音词典",
-                        subtitle = "系统 TTS / EdgeTTS / 自定义 HTTP · 发音词典与求票过滤",
-                        glaze = SettingsBentoGlaze.PARCHMENT_AMBER,
-                        onClick = { navigateTo(SettingsRoute.TTS_VOICE, from = SettingsRoute.HUB_READING_AUDIO) }
+                        title = "TTS 听书引擎",
+                        subtitle = "系统 TTS / EdgeTTS / 自定义 HTTP · 发音词典与双人播客",
+                        glaze = SettingsBentoGlaze.TWILIGHT_INDIGO,
+                        onClick = { navigateTo(SettingsRoute.TTS_VOICE, from = SettingsRoute.HUB_AUDIO_COMPANION) }
                     ),
                     BentoHubEntry(
-                        icon = Icons.Rounded.Tune,
-                        title = "替换与高亮规则",
-                        subtitle = "替换 ${replaceRules.size} 条 · 高亮 ${highlightRules.size} 条 · Legado JSON",
-                        glaze = SettingsBentoGlaze.PLUM_LAVENDER,
-                        onClick = { navigateTo(SettingsRoute.RULES_MANAGER, from = SettingsRoute.HUB_READING_AUDIO) }
+                        icon = Icons.Rounded.AutoAwesome,
+                        title = "AI 伴读配置",
+                        subtitle = "OpenAI 兼容 SSE 流式伴读 · 无剧透边界与跨书知识库",
+                        glaze = SettingsBentoGlaze.TWILIGHT_INDIGO,
+                        onClick = { navigateTo(SettingsRoute.AI_COMPANION, from = SettingsRoute.HUB_AUDIO_COMPANION) }
                     ),
                     BentoHubEntry(
                         icon = Icons.Rounded.Translate,
                         title = "翻译与 OCR（免 GMS）",
                         subtitle = "双语对照翻译 · 本地 ONNX / 视觉 AI 识别",
                         glaze = SettingsBentoGlaze.CELADON_JADE,
-                        onClick = { navigateTo(SettingsRoute.TRANSLATION_OCR, from = SettingsRoute.HUB_READING_AUDIO) }
+                        onClick = { navigateTo(SettingsRoute.TRANSLATION_OCR, from = SettingsRoute.HUB_AUDIO_COMPANION) }
                     )
                 ),
                 modifier = modifier
@@ -331,11 +412,40 @@ fun SettingsScreen(
             return
         }
 
-        SettingsRoute.HUB_CLOUD_BACKUP -> {
+        SettingsRoute.HUB_RULES_CLEANUP -> {
             HideMainDockEffect(active = true, dockVisibility = dockVisibility)
             SettingsLevel2BentoHubScreen(
-                title = "云空间与备份",
-                subtitle = "观页云空间 · WebDAV 增量覆盖 · 本地加密时光机",
+                title = "排版与净化",
+                subtitle = "替换与高亮规则 · 语境精排与网文净化",
+                glaze = SettingsBentoGlaze.PLUM_LAVENDER,
+                palette = palette,
+                onBack = { navigateBack() },
+                items = listOf(
+                    BentoHubEntry(
+                        icon = Icons.Rounded.Tune,
+                        title = "替换与高亮规则",
+                        subtitle = "替换 ${replaceRules.size} 条 · 高亮 ${highlightRules.size} 条 · Legado JSON",
+                        glaze = SettingsBentoGlaze.PLUM_LAVENDER,
+                        onClick = { navigateTo(SettingsRoute.RULES_MANAGER, from = SettingsRoute.HUB_RULES_CLEANUP) }
+                    ),
+                    BentoHubEntry(
+                        icon = Icons.Rounded.AutoAwesome,
+                        title = "语境精排与净化",
+                        subtitle = "对话气泡、盘古之白、标点挤压与作者 PS 过滤",
+                        glaze = SettingsBentoGlaze.PLUM_LAVENDER,
+                        onClick = { navigateTo(SettingsRoute.RULES_MANAGER, from = SettingsRoute.HUB_RULES_CLEANUP) }
+                    )
+                ),
+                modifier = modifier
+            )
+            return
+        }
+
+        SettingsRoute.HUB_CLOUD_STORAGE -> {
+            HideMainDockEffect(active = true, dockVisibility = dockVisibility)
+            SettingsLevel2BentoHubScreen(
+                title = "云空间、同步与存储",
+                subtitle = "观页云空间 · WebDAV 与时光机 · Wi-Fi 传书 · 离线下载",
                 glaze = SettingsBentoGlaze.SKY_SLATE,
                 palette = palette,
                 onBack = { navigateBack() },
@@ -346,14 +456,28 @@ fun SettingsScreen(
                         subtitle = hubUser?.let { "已登录：${it.displayName} · 增量覆盖与网页工作台" }
                             ?: "邮箱 OTP 登录 · 跨端同步与电脑网页工作台",
                         glaze = SettingsBentoGlaze.SKY_SLATE,
-                        onClick = { navigateTo(SettingsRoute.CLOUD_SPACE, from = SettingsRoute.HUB_CLOUD_BACKUP) }
+                        onClick = { navigateTo(SettingsRoute.CLOUD_SPACE, from = SettingsRoute.HUB_CLOUD_STORAGE) }
                     ),
                     BentoHubEntry(
                         icon = Icons.Rounded.CloudSync,
                         title = "WebDAV 与时光机备份",
                         subtitle = "Schema v4 本地覆盖/合并同步 · .guanyebackup 加密快照",
                         glaze = SettingsBentoGlaze.CELADON_JADE,
-                        onClick = { navigateTo(SettingsRoute.WEBDAV_BACKUP, from = SettingsRoute.HUB_CLOUD_BACKUP) }
+                        onClick = { navigateTo(SettingsRoute.WEBDAV_BACKUP, from = SettingsRoute.HUB_CLOUD_STORAGE) }
+                    ),
+                    BentoHubEntry(
+                        icon = Icons.Rounded.Wifi,
+                        title = "Wi-Fi 传书",
+                        subtitle = "局域网浏览器直传 TXT / EPUB / MOBI / AZW3 / 主题与书源",
+                        glaze = SettingsBentoGlaze.PARCHMENT_AMBER,
+                        onClick = onOpenWiFiTransfer
+                    ),
+                    BentoHubEntry(
+                        icon = Icons.Rounded.CloudDownload,
+                        title = "离线下载中心",
+                        subtitle = "管理小说与漫画章节离线缓存队列",
+                        glaze = SettingsBentoGlaze.TWILIGHT_INDIGO,
+                        onClick = onOpenOfflineDownloads
                     )
                 ),
                 modifier = modifier
@@ -361,37 +485,30 @@ fun SettingsScreen(
             return
         }
 
-        SettingsRoute.HUB_AI_SYSTEM -> {
-            HideMainDockEffect(active = true, dockVisibility = dockVisibility)
-            SettingsLevel2BentoHubScreen(
-                title = "AI 伴读与系统",
-                subtitle = "模型服务商 · 生物识别隐私锁 · 脱敏诊断日志",
-                glaze = SettingsBentoGlaze.TWILIGHT_INDIGO,
-                palette = palette,
+        SettingsRoute.EYE_CARE -> {
+            EyeCareSettingsScreen(
+                config = localEyeCare,
+                onConfigChange = { next ->
+                    localEyeCare = next
+                    onEyeCareConfigChanged(next)
+                },
                 onBack = { navigateBack() },
-                items = listOf(
-                    BentoHubEntry(
-                        icon = Icons.Rounded.AutoAwesome,
-                        title = "AI 伴读配置",
-                        subtitle = "OpenAI 兼容 SSE 流式伴读 · 无剧透边界与跨书知识库",
-                        glaze = SettingsBentoGlaze.TWILIGHT_INDIGO,
-                        onClick = { navigateTo(SettingsRoute.AI_COMPANION, from = SettingsRoute.HUB_AI_SYSTEM) }
-                    ),
-                    BentoHubEntry(
-                        icon = Icons.Rounded.Lock,
-                        title = "生物识别隐私锁",
-                        subtitle = "BiometricPrompt · FLAG_SECURE · 锁定中断追更",
-                        glaze = SettingsBentoGlaze.ROSE_ACCENT,
-                        onClick = { navigateTo(SettingsRoute.PRIVACY_LOCK, from = SettingsRoute.HUB_AI_SYSTEM) }
-                    ),
-                    BentoHubEntry(
-                        icon = Icons.Rounded.Info,
-                        title = "诊断日志中心",
-                        subtitle = "已记录 ${diagnosticLogs.size} 条 · 导出自动脱敏凭据",
-                        glaze = SettingsBentoGlaze.SKY_SLATE,
-                        onClick = { navigateTo(SettingsRoute.DIAGNOSTIC_LOGS, from = SettingsRoute.HUB_AI_SYSTEM) }
-                    )
-                ),
+                dockVisibility = dockVisibility,
+                modifier = modifier
+            )
+            return
+        }
+
+        SettingsRoute.SCENE_AUTOMATION -> {
+            SceneAutomationSettingsScreen(
+                config = localSceneAuto,
+                availablePacks = themeState.allPacks,
+                onConfigChange = { next ->
+                    localSceneAuto = next
+                    onSceneAutomationConfigChanged(next)
+                },
+                onBack = { navigateBack() },
+                dockVisibility = dockVisibility,
                 modifier = modifier
             )
             return
@@ -409,6 +526,9 @@ fun SettingsScreen(
                 onImportFontFile = onImportFontFile,
                 onDeleteFont = onDeleteFont,
                 onOpenOnlineStore = { navigateTo(SettingsRoute.THEME_ONLINE_STORE, from = SettingsRoute.THEME_STUDIO) },
+                onUpdateThemePack = onUpdateThemePack,
+                onImportWallpaper = onImportWallpaper,
+                onExportThemePack = onExportThemePack,
                 modifier = modifier
             )
             return
@@ -922,28 +1042,28 @@ fun SettingsScreen(
                 }
             }
 
-            // 6. 2×2 Luminous Porcelain Bento Hub Grid (#2, #3, #4, #5)
+            // 6. Exact iOS 2×2 Luminous Porcelain Bento Hub Grid (`SettingsBentoDashboardView.swift`)
             item(key = "bento_grid_row1") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     PorcelainHubBentoTile(
+                        title = "阅读与排版",
+                        subtitle = if (localEyeCare.isEnabled) "护眼已开 · 昼夜换肤" else "默认排版 · 护眼 · 换肤",
+                        icon = Icons.Rounded.TextFields,
+                        glaze = SettingsBentoGlaze.PARCHMENT_AMBER,
+                        palette = palette,
+                        onClick = { navigateTo(SettingsRoute.HUB_READING_LAYOUT, from = SettingsRoute.ROOT) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    PorcelainHubBentoTile(
                         title = "书源与书库",
-                        subtitle = if (bookSources.isEmpty()) "Legado · API · OPDS" else "$enabledSourcesCount 启用 · API/OPDS",
+                        subtitle = if (bookSources.isEmpty()) "Legado · OPDS · API" else "$enabledSourcesCount 启用 · OPDS/API",
                         icon = Icons.Rounded.Refresh,
                         glaze = SettingsBentoGlaze.CELADON_JADE,
                         palette = palette,
                         onClick = { navigateTo(SettingsRoute.HUB_SOURCES, from = SettingsRoute.ROOT) },
-                        modifier = Modifier.weight(1f)
-                    )
-                    PorcelainHubBentoTile(
-                        title = "阅读与听书",
-                        subtitle = "TTS · ${replaceRules.size + highlightRules.size} 规则 · OCR",
-                        icon = Icons.Rounded.GraphicEq,
-                        glaze = SettingsBentoGlaze.PARCHMENT_AMBER,
-                        palette = palette,
-                        onClick = { navigateTo(SettingsRoute.HUB_READING_AUDIO, from = SettingsRoute.ROOT) },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -955,23 +1075,207 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     PorcelainHubBentoTile(
-                        title = "云空间与备份",
-                        subtitle = if (hubUser != null) "云空间已登录 · WebDAV" else "云空间 · WebDAV · 时光机",
-                        icon = Icons.Rounded.Cloud,
-                        glaze = SettingsBentoGlaze.SKY_SLATE,
+                        title = "听书与 AI 伴读",
+                        subtitle = "TTS · AI 伴读 · 翻译 OCR",
+                        icon = Icons.Rounded.GraphicEq,
+                        glaze = SettingsBentoGlaze.TWILIGHT_INDIGO,
                         palette = palette,
-                        onClick = { navigateTo(SettingsRoute.HUB_CLOUD_BACKUP, from = SettingsRoute.ROOT) },
+                        onClick = { navigateTo(SettingsRoute.HUB_AUDIO_COMPANION, from = SettingsRoute.ROOT) },
                         modifier = Modifier.weight(1f)
                     )
                     PorcelainHubBentoTile(
-                        title = "AI 伴读与系统",
-                        subtitle = "AI 配置 · 隐私锁 · ${diagnosticLogs.size} 日志",
+                        title = "排版与净化",
+                        subtitle = if (replaceRules.isNotEmpty() || highlightRules.isNotEmpty()) {
+                            "${replaceRules.size + highlightRules.size} 项规则启用"
+                        } else {
+                            "语境精排 · 正文净化"
+                        },
                         icon = Icons.Rounded.AutoAwesome,
-                        glaze = SettingsBentoGlaze.TWILIGHT_INDIGO,
+                        glaze = SettingsBentoGlaze.PLUM_LAVENDER,
                         palette = palette,
-                        onClick = { navigateTo(SettingsRoute.HUB_AI_SYSTEM, from = SettingsRoute.ROOT) },
+                        onClick = { navigateTo(SettingsRoute.HUB_RULES_CLEANUP, from = SettingsRoute.ROOT) },
                         modifier = Modifier.weight(1f)
                     )
+                }
+            }
+
+            // 7. Full-Width Bottom Sky-Slate Card: 云空间、同步与存储 (w/ inline 隐私锁 toggle & 日志 shortcut)
+            item(key = "bento_cloud_storage_card") {
+                val skyTint = SettingsBentoGlaze.SKY_SLATE.tintColor(palette)
+                PorcelainBentoCard(
+                    glaze = SettingsBentoGlaze.SKY_SLATE,
+                    palette = palette,
+                    cornerRadius = 24.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { navigateTo(SettingsRoute.HUB_CLOUD_STORAGE, from = SettingsRoute.ROOT) }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(13.dp))
+                                    .background(skyTint.copy(alpha = if (palette.isDarkAppearance) 0.22f else 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Cloud,
+                                    contentDescription = null,
+                                    tint = skyTint,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .liquidGlassSurface(palette = palette, shape = CapsuleShape, interactive = true)
+                                    .padding(start = 12.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "隐私锁",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.settingsTitleColor
+                                )
+                                Switch(
+                                    checked = privacyState.biometricLockEnabled,
+                                    onCheckedChange = { enabled ->
+                                        privacyLockStateHolder.setBiometricLockEnabled(enabled)
+                                        onPrivacyLockConfigChanged(privacyLockStateHolder.uiState.value)
+                                    },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = palette.primaryButtonFg,
+                                        checkedTrackColor = palette.accent,
+                                        uncheckedThumbColor = palette.inkMuted,
+                                        uncheckedTrackColor = palette.cardBorder
+                                    )
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = "云空间、同步与存储",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.settingsTitleColor
+                                )
+                                Text(
+                                    text = if (hubUser != null) {
+                                        "观页云空间已登录 · WebDAV · Wi-Fi 传书 · 离线"
+                                    } else {
+                                        "观页云空间 · WebDAV · 时光机 · Wi-Fi 传书"
+                                    },
+                                    fontSize = 11.sp,
+                                    color = palette.settingsSubtitleColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 44.dp)
+                                    .clip(CapsuleShape)
+                                    .clickable { navigateTo(SettingsRoute.DIAGNOSTIC_LOGS, from = SettingsRoute.ROOT) }
+                                    .padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = "日志",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.settingsSubtitleColor
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                    contentDescription = "诊断与运行日志",
+                                    tint = palette.inkMuted,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 8. Compact Privacy Lock & Diagnostic Logs Bar
+            item(key = "privacy_diag_bar") {
+                GroupedStudyCard(palette = palette, modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 44.dp)
+                                .clip(CapsuleShape)
+                                .clickable { navigateTo(SettingsRoute.PRIVACY_LOCK, from = SettingsRoute.ROOT) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Lock, contentDescription = null, tint = palette.accent, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "隐私与安全锁",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.inkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(22.dp)
+                                .background(palette.cardBorder)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 44.dp)
+                                .clip(CapsuleShape)
+                                .clickable { navigateTo(SettingsRoute.DIAGNOSTIC_LOGS, from = SettingsRoute.ROOT) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Info, contentDescription = null, tint = palette.accent, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "诊断日志 (${diagnosticLogs.size})",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.inkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1175,9 +1479,35 @@ fun ThemeStudioScreen(
     onImportFontFile: () -> Unit = {},
     onDeleteFont: (String) -> Unit = {},
     onOpenOnlineStore: () -> Unit = {},
+    onUpdateThemePack: (ThemePack) -> Unit = {},
+    onImportWallpaper: () -> Unit = {},
+    onExportThemePack: (ThemePack) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalAppSkinPalette.current
+    var activeSubpageName by rememberSaveable { mutableStateOf<String?>(null) }
+    var ambientPresetName by rememberSaveable { mutableStateOf(ThemeAmbientVibePreset.NONE.name) }
+    val activeSubpage = remember(activeSubpageName) {
+        activeSubpageName?.let { name -> ThemeStudioSubpage.entries.firstOrNull { it.name == name } }
+    }
+    val activeAmbientPreset = remember(ambientPresetName) {
+        ThemeAmbientVibePreset.entries.firstOrNull { it.name == ambientPresetName } ?: ThemeAmbientVibePreset.NONE
+    }
+
+    if (activeSubpage != null) {
+        ThemeStudioSubpageHost(
+            subpage = activeSubpage,
+            activePack = state.activePack,
+            ambientPreset = activeAmbientPreset,
+            onSelectAmbientPreset = { ambientPresetName = it.name },
+            onUpdateThemePack = onUpdateThemePack,
+            onImportWallpaper = onImportWallpaper,
+            onExportThemePack = onExportThemePack,
+            onBack = { activeSubpageName = null },
+            modifier = modifier
+        )
+        return
+    }
 
     GroupedStudyCanvas(modifier = modifier.fillMaxSize(), palette = palette) {
         LazyColumn(
@@ -1274,6 +1604,37 @@ fun ThemeStudioScreen(
                             tint = palette.inkMuted,
                             modifier = Modifier.size(20.dp)
                         )
+                    }
+                }
+            }
+
+            // 6 In-App Visual Theme Editors (2×3 Porcelain Bento Grid matching iOS ThemeSubpages/)
+            item(key = "visual_editors_bento") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "可视化主题编辑器（6 大工坊）",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.inkSecondary,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                    ThemeStudioSubpage.entries.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            pair.forEach { subpage ->
+                                PorcelainHubBentoTile(
+                                    title = subpage.title,
+                                    subtitle = subpage.subtitle,
+                                    icon = subpage.iconVector(),
+                                    glaze = subpage.glaze,
+                                    palette = palette,
+                                    onClick = { activeSubpageName = subpage.name },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
                     }
                 }
             }

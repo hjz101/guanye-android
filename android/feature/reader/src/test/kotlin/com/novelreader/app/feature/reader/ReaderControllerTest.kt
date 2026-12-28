@@ -9,8 +9,12 @@ import com.novelreader.app.core.model.HighlightRuleStyle
 import com.novelreader.app.core.model.ReplaceRuleEntity
 import com.novelreader.app.core.model.VocabularyEntity
 import com.novelreader.app.core.reader.PageTurnMode
+import com.novelreader.app.core.reader.ReaderTextAlignment
 import com.novelreader.app.core.reader.ReaderTheme
 import com.novelreader.app.core.reader.TapZonePreset
+import com.novelreader.app.core.theme.ReaderMarginLayoutMode
+import com.novelreader.app.core.theme.ReaderMarginSlot
+import com.novelreader.app.core.theme.ReaderPaperTexture
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -548,5 +552,84 @@ class ReaderControllerTest {
         val aligned = controller.alignOffsetInNewSourceText("【新源】\n" + fiveChapters[1].content)
         assertTrue(aligned >= 0 && originalOffset >= 0)
         controller.close()
+    }
+
+    @Test
+    fun `Wave 1 3-tab typography, refreshChapter, split companion, eyeCare, and TextSelectionFloatingDock work`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var ch0Loads = 0
+        val controller = ReaderController(
+            bookId = "wave1-1",
+            bookTitle = "诡秘之主",
+            chapters = onlineEmptyChapters(2),
+            chapterContentLoader = { meta ->
+                if (meta.index == 0) ch0Loads++
+                Result.success("第${meta.index + 1}章正文第${ch0Loads}次加载：克莱恩望向灰雾之上，青铜长桌巍峨静立。")
+            },
+            dispatcher = dispatcher,
+            externalScope = TestScope(dispatcher)
+        )
+        advanceUntilIdle()
+        assertEquals(1, ch0Loads)
+        assertTrue(controller.state.value.currentChapterText.contains("第1次加载"))
+
+        // Refresh chapter evicts cache and reloads chapter 0
+        controller.refreshCurrentChapter()
+        advanceUntilIdle()
+        assertEquals(2, ch0Loads)
+        assertTrue(controller.state.value.currentChapterText.contains("第2次加载"))
+
+        // 3-tab typography updates: alignment, margins, CJK kerning, paper texture, header/footer slots
+        controller.updateTypography {
+            it.copy(
+                paragraphSpacing = 18f,
+                letterSpacing = 1.5f,
+                leftMargin = 28f,
+                rightMargin = 28f,
+                textAlignment = ReaderTextAlignment.CENTER,
+                cjkEditorialKerningEnabled = false,
+                paperTexture = ReaderPaperTexture.XUAN_PAPER
+            )
+        }
+        controller.updateHeaderFooter {
+            it.copy(
+                headerLeft = ReaderMarginSlot.BOOK_TITLE,
+                footerRight = ReaderMarginSlot.PAGE_NUMBER,
+                layoutMode = ReaderMarginLayoutMode.FREE_CANVAS
+            )
+        }
+        assertEquals(ReaderTextAlignment.CENTER, controller.state.value.typography.textAlignment)
+        assertEquals(ReaderPaperTexture.XUAN_PAPER, controller.state.value.typography.paperTexture)
+        assertEquals(ReaderMarginLayoutMode.FREE_CANVAS, controller.state.value.typography.headerFooterStyle.layoutMode)
+        assertTrue(controller.state.value.estimatedMinutesRemainingInChapter >= 1)
+
+        // Split companion toggle hides HUD & opens pane
+        controller.setHudVisible(true)
+        controller.toggleSplitCompanion()
+        assertTrue(controller.state.value.isSplitCompanionOpen)
+        assertFalse(controller.state.value.isHudVisible)
+
+        // Eye-care & volume key turn toggle
+        controller.setEyeCare(enabled = true, warmth = 0.6f, dimAlpha = 0.2f)
+        assertTrue(controller.state.value.eyeCareEnabled)
+        assertEquals(0.6f, controller.state.value.eyeCareWarmth, 0.001f)
+        controller.setVolumeKeyTurnEnabled(false)
+        assertFalse(controller.onVolumeKey(isVolumeUp = false))
+
+        // Double-tap TextSelectionFloatingDock + quick highlight rule
+        controller.selectWordForDock("克莱恩")
+        assertEquals("克莱恩", controller.state.value.selectedWordText)
+        val rule = controller.addQuickHighlightRule("克莱恩")
+        assertEquals("克莱恩", rule!!.pattern)
+        assertEquals(null, controller.state.value.selectedWordText)
+        assertTrue(controller.state.value.activeHighlightSpans.isNotEmpty())
+
+        // QuoteCard & EPUB Illustrations sheets open cleanly
+        controller.setChapterIllustrations(listOf("https://example.test/ch1_fig1.png"))
+        assertEquals(1, controller.state.value.chapterIllustrations.size)
+        controller.openSheet(ReaderSheetMode.QUOTE_CARD)
+        assertEquals(ReaderSheetMode.QUOTE_CARD, controller.state.value.activeSheet)
+        controller.openSheet(ReaderSheetMode.EPUB_ILLUSTRATIONS)
+        assertEquals(ReaderSheetMode.EPUB_ILLUSTRATIONS, controller.state.value.activeSheet)
     }
 }

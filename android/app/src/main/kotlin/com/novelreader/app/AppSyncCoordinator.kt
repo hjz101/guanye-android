@@ -19,6 +19,7 @@ import com.novelreader.app.core.sync.BookCollectionBackupDto
 import com.novelreader.app.core.sync.CharacterBackupDto
 import com.novelreader.app.core.sync.CredentialAccount
 import com.novelreader.app.core.sync.CredentialStore
+import com.novelreader.app.core.sync.EyeCareBackupDto
 import com.novelreader.app.core.sync.ForeshadowingBackupDto
 import com.novelreader.app.core.sync.LocalBackupArchiveCodec
 import com.novelreader.app.core.sync.LocalSyncSnapshot
@@ -35,6 +36,7 @@ import com.novelreader.app.core.sync.WebDAVClient
 import com.novelreader.app.core.sync.WebDAVConfigSnapshot
 import com.novelreader.app.core.sync.WebDAVOperationGate
 import com.novelreader.app.core.sync.WebDAVSyncMerger
+import com.novelreader.app.core.theme.EyeCareSettingsConfig
 import com.novelreader.app.core.theme.ThemePack
 import com.novelreader.app.feature.settings.SyncConflictResolutionChoice
 import com.novelreader.app.feature.settings.SyncConflictUiItem
@@ -56,7 +58,9 @@ class AppSyncCoordinator(
     context: Context,
     private val database: GuanyeDatabase,
     private val credentialStore: CredentialStore,
-    private val themeStudioStateHolder: ThemeStudioStateHolder
+    private val themeStudioStateHolder: ThemeStudioStateHolder,
+    private val eyeCareProvider: () -> EyeCareSettingsConfig? = { null },
+    private val onRestoreEyeCare: (EyeCareSettingsConfig) -> Unit = {}
 ) : WebDAVBackgroundSyncHost {
 
     private val prefs: SharedPreferences =
@@ -149,6 +153,13 @@ class AppSyncCoordinator(
             readingSessions = sessions,
             customThemes = themeState.customPacks,
             activeThemePackId = themeState.activePackId,
+            eyeCare = eyeCareProvider()?.let { cfg ->
+                EyeCareBackupDto(
+                    isEnabled = cfg.isEnabled,
+                    colorTemperature = cfg.warmthIntensity.toDouble(),
+                    tintIntensity = cfg.dimOverlayAlpha.toDouble()
+                )
+            },
             vocabularyEntries = vocabEntities.map { v ->
                 VocabularyEntryBackupDto(
                     id = v.id,
@@ -344,6 +355,16 @@ class AppSyncCoordinator(
                     id
                 }
                 themeStudioStateHolder.selectPack(mappedId)
+            }
+            state.eyeCare?.let { dto ->
+                onRestoreEyeCare(
+                    EyeCareSettingsConfig(
+                        isEnabled = dto.isEnabled,
+                        warmthIntensity = dto.colorTemperature.toFloat(),
+                        blueLightFilterEnabled = true,
+                        dimOverlayAlpha = dto.tintIntensity.toFloat()
+                    ).normalized()
+                )
             }
         }
     }

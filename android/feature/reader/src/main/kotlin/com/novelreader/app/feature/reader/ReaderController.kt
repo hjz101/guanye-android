@@ -8,6 +8,7 @@ import com.novelreader.app.core.model.ForeshadowingStatus
 import com.novelreader.app.core.model.HighlightInkColor
 import com.novelreader.app.core.model.HighlightRule
 import com.novelreader.app.core.model.HighlightRuleEntity
+import com.novelreader.app.core.model.HighlightRuleStyle
 import com.novelreader.app.core.model.ReaderNoteEntity
 import com.novelreader.app.core.model.ReplaceRuleEntity
 import com.novelreader.app.core.model.ReplaceRuleSnapshot
@@ -34,6 +35,7 @@ import com.novelreader.app.core.reader.TapZoneConfiguration
 import com.novelreader.app.core.reader.TapZonePreset
 import com.novelreader.app.core.reader.TextPaginator
 import com.novelreader.app.core.theme.ChapterTitleThemeConfig
+import com.novelreader.app.core.theme.ReaderHeaderFooterConfig
 import com.novelreader.app.core.uiglass.InkSpreadGeometry
 import com.novelreader.app.core.uiglass.NormalizedPoint
 import kotlinx.coroutines.CoroutineDispatcher
@@ -114,7 +116,9 @@ enum class ReaderSheetMode {
     FORESHADOWING,
     WORLDBUILDING,
     TTS_PRONUNCIATION,
-    AI_PODCAST
+    AI_PODCAST,
+    QUOTE_CARD,
+    EPUB_ILLUSTRATIONS
 }
 
 data class ReaderUiState(
@@ -177,7 +181,15 @@ data class ReaderUiState(
     val jumpHistoryOrigin: ReaderJumpOrigin? = null,
     val jumpHistoryDepth: Int = 0,
     val swipeUpToExitEnabled: Boolean = false,
-    val aiMascotOrbEnabled: Boolean = true
+    val aiMascotOrbEnabled: Boolean = true,
+    // Wave 1 Split Companion, Word Selection Dock, EyeCare, Volume Key & Illustrations
+    val isSplitCompanionOpen: Boolean = false,
+    val selectedWordText: String? = null,
+    val eyeCareEnabled: Boolean = false,
+    val eyeCareWarmth: Float = 0.35f,
+    val eyeCareDimAlpha: Float = 0f,
+    val volumeKeyTurnEnabled: Boolean = true,
+    val chapterIllustrations: List<String> = emptyList()
 ) {
     val currentPageSlice: PageSlice?
         get() = pages.getOrNull(currentPageIndex)
@@ -213,6 +225,12 @@ data class ReaderUiState(
 
     val totalChapterCommentCount: Int
         get() = chapterComments.anchors.sumOf { it.count.coerceAtLeast(1) }
+
+    val estimatedMinutesRemainingInChapter: Int
+        get() {
+            val remainingChars = (currentChapterText.length - currentCharOffset).coerceAtLeast(0)
+            return ((remainingChars + 419) / 420).coerceAtLeast(1)
+        }
 }
 
 /**
@@ -485,11 +503,141 @@ class ReaderController(
                 isHudVisible = if (openingModal) false else it.isHudVisible,
                 activeSheet = sheet,
                 selectedParagraphExcerpt = if (openingModal) null else it.selectedParagraphExcerpt,
-                selectedParagraphHighlightHex = if (openingModal) null else it.selectedParagraphHighlightHex
+                selectedParagraphHighlightHex = if (openingModal) null else it.selectedParagraphHighlightHex,
+                selectedWordText = if (openingModal) null else it.selectedWordText
             )
         }
         if (sheet == ReaderSheetMode.BILINGUAL_TRANSLATION && _state.value.bilingualPairs.isEmpty()) {
             requestBilingualTranslation()
+        }
+    }
+
+    fun toggleSplitCompanion() {
+        _state.update {
+            val next = !it.isSplitCompanionOpen
+            it.copy(
+                isSplitCompanionOpen = next,
+                isHudVisible = if (next) false else it.isHudVisible,
+                activeSheet = if (next) ReaderSheetMode.NONE else it.activeSheet
+            )
+        }
+    }
+
+    fun setSplitCompanionOpen(open: Boolean) {
+        _state.update { it.copy(isSplitCompanionOpen = open) }
+    }
+
+    fun extractSelectedWordSample(): String {
+        val excerpt = extractFocusedParagraphExcerpt()
+        val candidate = excerpt
+            .split('，', '。', '！', '？', '：', '；', '、', ' ', '\n')
+            .map { it.trim('“', '”', '「', '」', '"', '\'', '（', '）') }
+            .firstOrNull { it.length in 2..14 }
+            ?: excerpt.take(12)
+        return candidate.trim()
+    }
+
+    fun selectWordForDock(word: String) {
+        val cleaned = word.trim().take(36)
+        if (cleaned.isEmpty()) return
+        _state.update {
+            it.copy(
+                selectedWordText = cleaned,
+                selectedParagraphExcerpt = null,
+                selectedParagraphHighlightHex = null,
+                isHudVisible = false,
+                activeSheet = ReaderSheetMode.NONE
+            )
+        }
+    }
+
+    fun dismissTextSelectionDock() {
+        _state.update { it.copy(selectedWordText = null) }
+    }
+
+    fun addQuickHighlightRule(term: String): HighlightRuleEntity? {
+        val clean = term.trim()
+        if (clean.isEmpty()) return null
+        val cur = _state.value
+        val rule = HighlightRuleEntity(
+            name = "高亮 · ${clean.take(10)}",
+            pattern = clean,
+            isRegex = false,
+            colorHex = HighlightInkColor.INDIGO.hex,
+            styleRaw = HighlightRuleStyle.LIQUID_GLASS_PILL.rawValue,
+            isEnabled = true,
+            scope = cur.bookTitle
+        )
+        _state.update {
+            it.copy(
+                highlightRules = listOf(rule) + it.highlightRules,
+                selectedWordText = null,
+                statusBannerMessage = "已将「$clean」加入本书高亮"
+            )
+        }
+        reapplyRulesPreservingCharOffset()
+        return rule
+    }
+
+    fun setEyeCare(
+        enabled: Boolean? = null,
+        warmth: Float? = null,
+        dimAlpha: Float? = null
+    ) {
+        _state.update { cur ->
+            cur.copy(
+                eyeCareEnabled = enabled ?: cur.eyeCareEnabled,
+                eyeCareWarmth = (warmth ?: cur.eyeCareWarmth).coerceIn(0f, 1f),
+                eyeCareDimAlpha = (dimAlpha ?: cur.eyeCareDimAlpha).coerceIn(0f, 0.55f)
+            )
+        }
+    }
+
+    fun setVolumeKeyTurnEnabled(enabled: Boolean) {
+        _state.update { it.copy(volumeKeyTurnEnabled = enabled) }
+    }
+
+    fun setChapterIllustrations(urls: List<String>) {
+        _state.update { it.copy(chapterIllustrations = urls) }
+    }
+
+    fun updateHeaderFooter(transform: (ReaderHeaderFooterConfig) -> ReaderHeaderFooterConfig) {
+        updateTypography { cfg ->
+            cfg.copy(headerFooterStyle = transform(cfg.headerFooterStyle).normalized())
+        }
+    }
+
+    fun refreshCurrentChapter() {
+        val cur = _state.value
+        if (cur.currentChapterIndex !in cur.chapters.indices) return
+        val preserveOffset = cur.currentCharOffset
+        if (chapterContentLoader != null) {
+            rawContentCache.remove(cur.currentChapterIndex)
+            _state.update {
+                it.copy(
+                    chapters = it.chapters.mapIndexed { idx, ch ->
+                        if (idx == cur.currentChapterIndex) ch.copy(content = "", isCached = false) else ch
+                    },
+                    isHudVisible = false,
+                    statusBannerMessage = "正在重新加载本章…"
+                )
+            }
+            loadChapterInternal(
+                chapterIndex = cur.currentChapterIndex,
+                targetCharOffset = preserveOffset,
+                goToLastPage = false,
+                recordTransition = false,
+                origin = NormalizedPoint(0.5f, 0.5f),
+                isForward = true
+            )
+        } else {
+            reapplyRulesPreservingCharOffset()
+            _state.update {
+                it.copy(
+                    isHudVisible = false,
+                    statusBannerMessage = "已刷新本章排版"
+                )
+            }
         }
     }
 
@@ -1354,6 +1502,7 @@ class ReaderController(
     }
 
     fun onVolumeKey(isVolumeUp: Boolean): Boolean {
+        if (!_state.value.volumeKeyTurnEnabled) return false
         if (isVolumeUp) previousPage() else nextPage()
         return true
     }

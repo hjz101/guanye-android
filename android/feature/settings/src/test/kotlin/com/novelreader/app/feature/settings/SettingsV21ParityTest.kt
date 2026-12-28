@@ -1,7 +1,20 @@
 package com.novelreader.app.feature.settings
 
+import com.novelreader.app.core.theme.ChapterTitleAlignment
+import com.novelreader.app.core.theme.ChapterTitleDecoration
+import com.novelreader.app.core.theme.CommentBubbleStyle
+import com.novelreader.app.core.theme.EyeCareSettingsConfig
+import com.novelreader.app.core.theme.GlassMaterialStyle
+import com.novelreader.app.core.theme.ReaderPaperTexture
+import com.novelreader.app.core.theme.SceneAutomationConfig
+import com.novelreader.app.core.theme.SceneScheduleMode
+import com.novelreader.app.core.theme.ThemeIconSlot
+import com.novelreader.app.core.theme.ThemeListDensity
+import com.novelreader.app.core.theme.ThemePack
+import com.novelreader.app.core.theme.ThemeTitleFontStyle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -105,5 +118,117 @@ class SettingsV21ParityTest {
 
         holder.markCopiedWorkspaceLink()
         assertFalse(holder.uiState.value.statusBanner.isNullOrBlank())
+    }
+
+    @Test
+    fun wave1BentoRoutesAndSearchFindEyeCareAndSceneAutomation() {
+        val eyeHits = SettingsSearchCatalog.search("护眼 色温")
+        assertTrue(eyeHits.isNotEmpty())
+        assertEquals(SettingsSearchTarget.Route(SettingsRoute.EYE_CARE), eyeHits.first().target)
+
+        val sceneHits = SettingsSearchCatalog.search("自动换肤 日出")
+        assertTrue(sceneHits.isNotEmpty())
+        assertEquals(SettingsSearchTarget.Route(SettingsRoute.SCENE_AUTOMATION), sceneHits.first().target)
+
+        // All 5 Bento Hub routes exist and are distinct
+        val hubs = listOf(
+            SettingsRoute.HUB_READING_LAYOUT,
+            SettingsRoute.HUB_SOURCES,
+            SettingsRoute.HUB_AUDIO_COMPANION,
+            SettingsRoute.HUB_RULES_CLEANUP,
+            SettingsRoute.HUB_CLOUD_STORAGE
+        )
+        assertEquals(5, hubs.toSet().size)
+    }
+
+    @Test
+    fun sixThemeStudioSubpageMutationsUpdatePackImmutablyAndPersistInStateHolder() {
+        val holder = ThemeStudioStateHolder()
+        var pack: ThemePack = holder.uiState.value.activePack
+
+        // 1. Page wallpaper & glass
+        pack = ThemeStudioSubpageEditorLogic.updateWallpaper(
+            pack = pack,
+            blur = 14.0,
+            overlayOpacity = 0.55,
+            glassStyle = GlassMaterialStyle.FROSTED,
+            glassTintOpacity = 0.25
+        )
+        assertEquals(14.0, pack.chrome.backgroundBlur, 1e-5)
+        assertEquals(GlassMaterialStyle.FROSTED, pack.chrome.glassStyle)
+
+        // 2. Card appearance & nine-slice
+        pack = ThemeStudioSubpageEditorLogic.updateCard(
+            pack = pack,
+            cornerRadius = 24.0,
+            cardOpacity = 0.85,
+            borderWidth = 1.2,
+            specularHighlightEnabled = false,
+            nineSliceEnabled = true
+        )
+        assertEquals(24.0, pack.chrome.cardCornerRadius, 1e-5)
+        assertFalse(pack.resolvedSurfaceTokens.specularHighlightEnabled)
+        assertTrue(pack.chrome.settingsCard.nineSlice?.isEnabled == true)
+
+        // 3. Reader style center
+        pack = ThemeStudioSubpageEditorLogic.updateReaderStyle(
+            pack = pack,
+            texture = ReaderPaperTexture.XUAN_PAPER,
+            titleAlignment = ChapterTitleAlignment.CENTER,
+            titleDecoration = ChapterTitleDecoration.CINNABAR_STAMP,
+            titleSizeDelta = 8.0,
+            bubbleStyle = CommentBubbleStyle.CAPSULE,
+            godCommentMaxCount = 4,
+            chapterTitleCSS = "letter-spacing: 2px;"
+        )
+        assertEquals(ReaderPaperTexture.XUAN_PAPER, pack.readerPaper.texture)
+        assertEquals(ChapterTitleAlignment.CENTER, pack.chapterTitle.alignment)
+        assertEquals(4, pack.commentStyle.godCommentMaxCount)
+
+        // 4. 100-slot icon override + reset
+        assertEquals(100, ThemeIconSlot.entries.size)
+        pack = ThemeStudioSubpageEditorLogic.applyIconSymbolOverride(pack, ThemeIconSlot.TAB_AI_COMPANION, "spark_custom")
+        assertEquals("spark_custom", pack.iconOverrides[ThemeIconSlot.TAB_AI_COMPANION.rawValue]?.symbolName)
+        pack = ThemeStudioSubpageEditorLogic.resetIconOverride(pack, ThemeIconSlot.TAB_AI_COMPANION)
+        assertNull(pack.iconOverrides[ThemeIconSlot.TAB_AI_COMPANION.rawValue])
+
+        // 5. Bookshelf & cover style
+        pack = ThemeStudioSubpageEditorLogic.updateBookshelfCover(
+            pack = pack,
+            titleFontStyle = ThemeTitleFontStyle.BOOK_SERIF,
+            listDensity = ThemeListDensity.AIRY,
+            forceDefaultCover = true
+        )
+        assertEquals(ThemeTitleFontStyle.BOOK_SERIF, pack.chrome.titleFontStyle)
+        assertTrue(pack.chrome.forceDefaultCover)
+
+        // 6. State holder live update
+        holder.updatePack(pack)
+        assertEquals(GlassMaterialStyle.FROSTED, holder.uiState.value.activePack.chrome.glassStyle)
+        assertEquals(ThemeListDensity.AIRY, holder.uiState.value.activePack.chrome.listDensity)
+    }
+
+    @Test
+    fun eyeCareAndSceneAutomationConfigsClampAndResolveTargets() {
+        val eye = EyeCareSettingsConfig(
+            isEnabled = true,
+            warmthIntensity = 0.5f,
+            blueLightFilterEnabled = true,
+            dimOverlayAlpha = 0.2f,
+            focusBreakReminderMinutes = 45
+        ).normalized()
+        assertEquals(0.21f, eye.effectiveWarmthOverlayAlpha, 1e-5f)
+        assertEquals(0.2f, eye.effectiveDimOverlayAlpha, 1e-5f)
+
+        val scene = SceneAutomationConfig(
+            isEnabled = true,
+            mode = SceneScheduleMode.FIXED_SCHEDULE,
+            dayStartMinute = 7 * 60,
+            nightStartMinute = 19 * 60,
+            dayPackId = "day-pack",
+            nightPackId = "night-pack"
+        ).normalized()
+        assertEquals("day-pack", scene.resolveTargetPackId(nowMinute = 12 * 60, isNightSolar = false))
+        assertEquals("night-pack", scene.resolveTargetPackId(nowMinute = 21 * 60, isNightSolar = false))
     }
 }

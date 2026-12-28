@@ -185,4 +185,49 @@ class BookshelfStateTest {
         assertEquals("AZW3", bookMediaBadgeLabel(azw3Book))
         assertNull(bookMediaBadgeLabel(txtBook))
     }
+
+    @Test
+    fun batchEditPrivateVaultAndBlindBoxWorkEndToEnd() {
+        val holder = BookshelfStateHolder(sampleBooks())
+        assertEquals(3, holder.uiState.value.inShelfBooks.size)
+
+        holder.toggleBatchEditing()
+        assertTrue(holder.uiState.value.isBatchEditing)
+        holder.toggleBatchBookSelection("b1")
+        holder.toggleBatchBookSelection("b2")
+        assertEquals(setOf("b1", "b2"), holder.uiState.value.selectedBatchBookIds)
+
+        // Move b1 to private vault -> hidden from main shelf, visible in privateBooks
+        holder.setBooksPrivate(setOf("b1"), isPrivate = true)
+        assertEquals(listOf("b1"), holder.uiState.value.privateBooks.map { it.id })
+        assertFalse(holder.uiState.value.displayedBooks.any { it.id == "b1" })
+
+        // Unhide b1
+        holder.setBooksPrivate(setOf("b1"), isPrivate = false)
+        assertTrue(holder.uiState.value.privateBooks.isEmpty())
+        assertTrue(holder.uiState.value.displayedBooks.any { it.id == "b1" })
+
+        // Batch pin & status mutation
+        holder.batchTogglePin(setOf("b1"))
+        assertTrue(holder.uiState.value.allBooks.first { it.id == "b1" }.isPinned)
+        holder.batchUpdateReadingStatus(setOf("b2"), BookReadingStatus.WANT_TO_READ)
+        assertEquals(
+            BookReadingStatus.WANT_TO_READ,
+            holder.uiState.value.allBooks.first { it.id == "b2" }.readingStatus
+        )
+
+        // Blind box prefers want-to-read / unread books and avoids immediate repeat
+        val drawn1 = BookshelfBlindBoxEngine.pickNext(holder.uiState.value.inShelfBooks)
+        assertTrue(drawn1 != null)
+        val drawn2 = BookshelfBlindBoxEngine.pickNext(
+            holder.uiState.value.inShelfBooks,
+            previousBookId = drawn1!!.id
+        )
+        assertTrue(drawn2 != null && drawn2.id != drawn1.id)
+
+        holder.batchDeleteBooks(setOf("b2"))
+        assertFalse(holder.uiState.value.allBooks.any { it.id == "b2" })
+        holder.exitBatchEditing()
+        assertFalse(holder.uiState.value.isBatchEditing)
+    }
 }

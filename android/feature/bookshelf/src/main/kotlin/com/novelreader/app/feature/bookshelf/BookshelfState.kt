@@ -61,22 +61,31 @@ enum class BookshelfSortMode(val rawValue: String, val displayName: String) {
 
 data class BookshelfUiState(
     val allBooks: List<BookEntity> = emptyList(),
+    val privateBookIds: Set<String> = emptySet(),
     val selectedCategory: BookMediaCategory? = null,
     val selectedCollectionId: String? = null,
     val selectedCollectionBookIds: Set<String>? = null,
     val searchQuery: String = "",
     val isSearchBarVisible: Boolean = false,
+    val isBatchEditing: Boolean = false,
+    val selectedBatchBookIds: Set<String> = emptySet(),
     val layoutMode: BookshelfLayoutMode = BookshelfLayoutMode.GRID,
     val sortMode: BookshelfSortMode = BookshelfSortMode.RECENTLY_READ,
     val isCategoryPopoutExpanded: Boolean = false,
     val actionSheetBookId: String? = null
 ) {
+    fun isHiddenInPrivateVault(book: BookEntity): Boolean =
+        book.isPrivate || book.id in privateBookIds
+
+    val privateBooks: List<BookEntity>
+        get() = allBooks.filter { it.isInBookshelf && isHiddenInPrivateVault(it) }
+
     val inShelfBooks: List<BookEntity>
-        get() = allBooks.filter { it.isInBookshelf }
+        get() = allBooks.filter { it.isInBookshelf && !isHiddenInPrivateVault(it) }
 
     val displayedBooks: List<BookEntity>
         get() = BookshelfFilterLogic.filterAndSort(
-            books = allBooks,
+            books = inShelfBooks,
             selectedCategory = selectedCategory,
             sortMode = sortMode,
             allowedBookIds = selectedCollectionBookIds,
@@ -156,10 +165,108 @@ class BookshelfStateHolder(
     private val _uiState = MutableStateFlow(BookshelfUiState(allBooks = initialBooks))
     val uiState: StateFlow<BookshelfUiState> = _uiState.asStateFlow()
 
-    fun setBooks(books: List<BookEntity>) {
+    fun setBooks(books: List<BookEntity>, externalPrivateIds: Set<String>? = null) {
         _uiState.update { state ->
-            val validSheetId = state.actionSheetBookId?.takeIf { id -> books.any { it.id == id } }
-            state.copy(allBooks = books, actionSheetBookId = validSheetId)
+            val validIds = books.mapTo(mutableSetOf()) { it.id }
+            val validSheetId = state.actionSheetBookId?.takeIf { it in validIds }
+            val nextPrivate = externalPrivateIds ?: state.privateBookIds.filterTo(mutableSetOf()) { it in validIds }
+            val nextSelected = state.selectedBatchBookIds.filterTo(mutableSetOf()) { it in validIds }
+            state.copy(
+                allBooks = books,
+                privateBookIds = nextPrivate,
+                selectedBatchBookIds = nextSelected,
+                actionSheetBookId = validSheetId
+            )
+        }
+    }
+
+    fun toggleBatchEditing() {
+        _uiState.update { state ->
+            val next = !state.isBatchEditing
+            state.copy(
+                isBatchEditing = next,
+                selectedBatchBookIds = if (next) state.selectedBatchBookIds else emptySet(),
+                actionSheetBookId = null
+            )
+        }
+    }
+
+    fun exitBatchEditing() {
+        _uiState.update { it.copy(isBatchEditing = false, selectedBatchBookIds = emptySet()) }
+    }
+
+    fun toggleBatchBookSelection(bookId: String) {
+        _uiState.update { state ->
+            val next = if (bookId in state.selectedBatchBookIds) {
+                state.selectedBatchBookIds - bookId
+            } else {
+                state.selectedBatchBookIds + bookId
+            }
+            state.copy(selectedBatchBookIds = next)
+        }
+    }
+
+    fun toggleSelectAllDisplayed() {
+        _uiState.update { state ->
+            val displayedIds = state.displayedBooks.mapTo(mutableSetOf()) { it.id }
+            val allSelected = displayedIds.isNotEmpty() && displayedIds.all { it in state.selectedBatchBookIds }
+            state.copy(selectedBatchBookIds = if (allSelected) emptySet() else displayedIds)
+        }
+    }
+
+    fun setBooksPrivate(bookIds: Set<String>, isPrivate: Boolean) {
+        _uiState.update { state ->
+            val nextPrivate = if (isPrivate) {
+                state.privateBookIds + bookIds
+            } else {
+                state.privateBookIds - bookIds
+            }
+            state.copy(
+                allBooks = state.allBooks.map { book ->
+                    if (book.id in bookIds) book.copy(isPrivate = isPrivate) else book
+                },
+                privateBookIds = nextPrivate,
+                selectedBatchBookIds = state.selectedBatchBookIds - bookIds,
+                actionSheetBookId = if (state.actionSheetBookId in bookIds) null else state.actionSheetBookId
+            )
+        }
+    }
+
+    fun batchTogglePin(bookIds: Set<String>) {
+        if (bookIds.isEmpty()) return
+        _uiState.update { state ->
+            val allPinned = state.allBooks.filter { it.id in bookIds }.all { it.isPinned }
+            val targetPin = !allPinned
+            state.copy(
+                allBooks = state.allBooks.map { book ->
+                    if (book.id in bookIds) book.copy(isPinned = targetPin) else book
+                },
+                selectedBatchBookIds = emptySet()
+            )
+        }
+    }
+
+    fun batchUpdateReadingStatus(bookIds: Set<String>, status: BookReadingStatus) {
+        if (bookIds.isEmpty()) return
+        _uiState.update { state ->
+            state.copy(
+                allBooks = state.allBooks.map { book ->
+                    if (book.id in bookIds) book.copy(readingStatusRaw = status.rawValue) else book
+                },
+                selectedBatchBookIds = emptySet()
+            )
+        }
+    }
+
+    fun batchDeleteBooks(bookIds: Set<String>) {
+        if (bookIds.isEmpty()) return
+        _uiState.update { state ->
+            state.copy(
+                allBooks = state.allBooks.filterNot { it.id in bookIds },
+                privateBookIds = state.privateBookIds - bookIds,
+                selectedBatchBookIds = state.selectedBatchBookIds - bookIds,
+                actionSheetBookId = if (state.actionSheetBookId in bookIds) null else state.actionSheetBookId
+            )
         }
     }
 

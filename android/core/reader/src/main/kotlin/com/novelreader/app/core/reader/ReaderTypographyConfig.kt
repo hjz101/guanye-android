@@ -57,7 +57,10 @@ enum class ReaderTextAlignment(val rawValue: String, val displayName: String) {
     JUSTIFIED("justified", "两端对齐"),
 
     @SerialName("left")
-    LEFT("left", "左对齐");
+    LEFT("left", "左对齐"),
+
+    @SerialName("center")
+    CENTER("center", "居中");
 
     companion object {
         fun fromRaw(raw: String?): ReaderTextAlignment =
@@ -131,6 +134,7 @@ data class ReaderTypographyConfig(
     val verticalInsetTop: Float = 44f,
     val verticalInsetBottom: Float = 40f,
     val letterSpacing: Float = 0f,
+    val cjkEditorialKerningEnabled: Boolean = true,
     val firstLineIndentEnabled: Boolean = true,
     val textAlignment: ReaderTextAlignment = ReaderTextAlignment.JUSTIFIED,
     val theme: ReaderTheme = ReaderTheme.PAPER,
