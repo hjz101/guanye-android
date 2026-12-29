@@ -12,12 +12,18 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Dns
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.ResponseBody
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.InetAddress
 import java.net.URI
 import java.net.URLEncoder
+import java.net.UnknownHostException
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import java.util.Base64
@@ -52,10 +58,12 @@ data class LegadoRequestOption(
  * - Delegates `webView = true` requests to injectable [webViewFetcher]
  */
 class LegadoNetworkClient(
-    private val client: OkHttpClient = defaultClient(),
+    private val client: OkHttpClient? = null,
     val cookieJar: LegadoCookieJar = LegadoCookieJar(),
-    private val webViewFetcher: LegadoBackstageWebViewFetcher? = null
+    private val webViewFetcher: LegadoBackstageWebViewFetcher? = null,
+    val allowLoopbackForTesting: Boolean = false
 ) {
+    private val effectiveClient: OkHttpClient = client ?: defaultClient(allowLoopback = allowLoopbackForTesting)
     private val rateMutexes = ConcurrentHashMap<String, Mutex>()
     private val lastRequestTimestamps = ConcurrentHashMap<String, MutableList<Long>>()
 
@@ -198,6 +206,7 @@ class LegadoNetworkClient(
         sourceKey: String,
         enabledCookieJar: Boolean
     ): LegadoHttpResponse {
+        LegadoUrlSafetyGuard.requireAllowedUrl(url, allowLoopback = allowLoopbackForTesting)
         val builder = Request.Builder().url(url)
         for ((k, v) in headers) builder.header(k, v)
 
@@ -214,11 +223,8 @@ class LegadoNetworkClient(
             builder.method(method, null)
         }
 
-        client.newCall(builder.build()).execute().use { response ->
-            val rawBytes = response.body?.bytes() ?: ByteArray(0)
-            if (rawBytes.size > MAX_RESPONSE_BYTES) {
-                throw BookProviderException.NetworkError("响应体积超出 16 MB 限制")
-            }
+        effectiveClient.newCall(builder.build()).execute().use { response ->
+            val rawBytes = readBodyUpTo(response.body, MAX_RESPONSE_BYTES)
             val finalUrl = response.request.url.toString()
             val setCookies = response.headers("Set-Cookie")
             val cookieMap = if (enabledCookieJar && setCookies.isNotEmpty()) {
@@ -279,12 +285,40 @@ class LegadoNetworkClient(
         const val DEFAULT_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
-        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+        fun defaultClient(allowLoopback: Boolean = false): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
+            .apply {
+                if (!allowLoopback) {
+                    dns(LegadoUrlSafetyGuard.safeDns)
+                }
+            }
             .build()
+
+        internal fun readBodyUpTo(body: ResponseBody?, maxBytes: Int = MAX_RESPONSE_BYTES): ByteArray {
+            if (body == null) return ByteArray(0)
+            val declared = body.contentLength()
+            if (declared > maxBytes.toLong()) {
+                throw BookProviderException.NetworkError("响应体积超出 ${maxBytes / (1024 * 1024)} MB 限制")
+            }
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            body.byteStream().use { input ->
+                var total = 0L
+                while (true) {
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > maxBytes.toLong()) {
+                        throw BookProviderException.NetworkError("响应体积超出 ${maxBytes / (1024 * 1024)} MB 限制")
+                    }
+                    out.write(buf, 0, n)
+                }
+            }
+            return out.toByteArray()
+        }
 
         /**
          * Splits Legado URL specs of the form `https://host/search,{"method":"POST","body":"q={{key}}","charset":"gbk"}`.
@@ -404,14 +438,21 @@ class LegadoNetworkClient(
             headers: Map<String, String> = emptyMap(),
             timeoutMs: Long = 15_000L,
             followRedirects: Boolean = true,
-            baseClient: OkHttpClient = defaultClient()
+            baseClient: OkHttpClient? = null,
+            allowLoopback: Boolean = false
         ): LegadoHttpResponse {
+            LegadoUrlSafetyGuard.requireAllowedUrl(url, allowLoopback = allowLoopback)
             val safeTimeout = timeoutMs.coerceIn(1_000L, 60_000L)
-            val customClient = baseClient.newBuilder()
+            val customClient = (baseClient ?: defaultClient(allowLoopback = allowLoopback)).newBuilder()
                 .connectTimeout(safeTimeout, TimeUnit.MILLISECONDS)
                 .readTimeout(safeTimeout, TimeUnit.MILLISECONDS)
                 .followRedirects(followRedirects)
                 .followSslRedirects(followRedirects)
+                .apply {
+                    if (!allowLoopback) {
+                        dns(LegadoUrlSafetyGuard.safeDns)
+                    }
+                }
                 .build()
             val reqBuilder = Request.Builder().url(url)
             if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
@@ -426,7 +467,7 @@ class LegadoNetworkClient(
                 else -> reqBuilder.get()
             }
             return customClient.newCall(reqBuilder.build()).execute().use { resp ->
-                val rawBytes = resp.body?.bytes() ?: ByteArray(0)
+                val rawBytes = readBodyUpTo(resp.body, MAX_RESPONSE_BYTES)
                 val body = decodeResponseBytes(rawBytes, null, resp.header("Content-Type"))
                 val respHeaders = linkedMapOf<String, String>()
                 for (i in 0 until resp.headers.size) {
@@ -454,6 +495,57 @@ class LegadoNetworkClient(
             return bytes.joinToString("") { "%02x".format(it) }
         }
     }
+}
+
+/**
+ * Shared SSRF & scheme guard for untrusted Legado 3.0 book sources (OkHttp, JS sandbox, and WebView).
+ * Blocks non-`http(s)` schemes (`file://`, `content://`, `javascript:`) and loopback/link-local targets
+ * (`localhost`, `127.0.0.0/8`, `::1`, `0.0.0.0`, `169.254.0.0/16`) including DNS-rebinding & redirects.
+ */
+object LegadoUrlSafetyGuard {
+    val safeDns: Dns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> {
+            val resolved = Dns.SYSTEM.lookup(hostname)
+            if (resolved.any { isBlockedAddress(it) }) {
+                throw UnknownHostException("已拦截禁止访问的回环或链路本地地址: $hostname")
+            }
+            return resolved
+        }
+    }
+
+    fun isAllowedExternalUrl(rawUrl: String, allowLoopback: Boolean = false): Boolean {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return false
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase().orEmpty()
+        if (scheme != "http" && scheme != "https") return false
+        val host = uri.host?.trim()?.lowercase()?.removePrefix("[")?.removeSuffix("]").orEmpty()
+        if (host.isEmpty()) return false
+        if (allowLoopback) return true
+        return !isBlockedHostLiteral(host)
+    }
+
+    fun requireAllowedUrl(rawUrl: String, allowLoopback: Boolean = false) {
+        if (!isAllowedExternalUrl(rawUrl, allowLoopback = allowLoopback)) {
+            throw BookProviderException.NetworkError("已拦截不安全的书源请求地址: $rawUrl")
+        }
+    }
+
+    private fun isBlockedHostLiteral(host: String): Boolean {
+        if (host == "localhost" || host.endsWith(".localhost") || host == "0.0.0.0" || host == "::1" || host == "::") {
+            return true
+        }
+        if (host.startsWith("127.") || host.startsWith("169.254.") || host.startsWith("fe80:")) {
+            return true
+        }
+        if (host.startsWith("::ffff:127.") || host.startsWith("::ffff:169.254.")) {
+            return true
+        }
+        return false
+    }
+
+    private fun isBlockedAddress(addr: InetAddress): Boolean =
+        addr.isLoopbackAddress || addr.isLinkLocalAddress || addr.isAnyLocalAddress
 }
 
 /**

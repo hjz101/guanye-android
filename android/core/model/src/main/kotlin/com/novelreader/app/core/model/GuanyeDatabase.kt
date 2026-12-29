@@ -62,6 +62,12 @@ interface ChapterDao {
     @Query("SELECT * FROM chapters WHERE bookId = :bookId AND `index` = :chapterIndex LIMIT 1")
     suspend fun getChapterByIndex(bookId: String, chapterIndex: Int): ChapterEntity?
 
+    @Query("SELECT * FROM chapters WHERE bookId = :bookId AND cachedContent LIKE :likePattern ORDER BY `index` ASC LIMIT :limit")
+    suspend fun searchCachedMatching(bookId: String, likePattern: String, limit: Int = 25): List<ChapterEntity>
+
+    @Query("SELECT * FROM chapters WHERE bookId = :bookId AND byteLength > 0 ORDER BY `index` ASC")
+    suspend fun getTxtIndexedChapters(bookId: String): List<ChapterEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(chapters: List<ChapterEntity>)
 
@@ -89,6 +95,9 @@ interface BookmarkDao {
     @Query("SELECT * FROM bookmarks WHERE bookId = :bookId ORDER BY createdAt DESC")
     suspend fun getForBook(bookId: String): List<BookmarkEntity>
 
+    @Query("SELECT * FROM bookmarks WHERE bookId = :bookId AND (excerpt LIKE :likePattern OR note LIKE :likePattern OR chapterTitle LIKE :likePattern) ORDER BY createdAt DESC LIMIT :limit")
+    suspend fun searchMatchingBookmarks(bookId: String, likePattern: String, limit: Int = 25): List<BookmarkEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(bookmark: BookmarkEntity)
 
@@ -103,6 +112,9 @@ interface BookmarkDao {
 
     @Query("SELECT * FROM reader_notes WHERE bookId = :bookId ORDER BY createdAt DESC")
     suspend fun getNotesForBook(bookId: String): List<ReaderNoteEntity>
+
+    @Query("SELECT * FROM reader_notes WHERE bookId = :bookId AND (content LIKE :likePattern OR paragraphExcerpt LIKE :likePattern OR chapterTitle LIKE :likePattern) ORDER BY createdAt DESC LIMIT :limit")
+    suspend fun searchMatchingNotes(bookId: String, likePattern: String, limit: Int = 25): List<ReaderNoteEntity>
 
     @Query("SELECT * FROM reader_notes ORDER BY createdAt DESC")
     fun observeAllNotes(): Flow<List<ReaderNoteEntity>>

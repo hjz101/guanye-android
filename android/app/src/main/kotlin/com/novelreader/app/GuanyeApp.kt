@@ -67,6 +67,7 @@ import com.novelreader.app.feature.settings.ThemeStudioStateHolder
 import com.novelreader.app.feature.settings.TranslationAndOcrStateHolder
 import com.novelreader.app.feature.settings.TtsSettingsStateHolder
 import com.novelreader.app.feature.settings.WebDAVSettingsStateHolder
+import com.novelreader.app.system.AndroidTtsSpeechDriver
 import com.novelreader.app.system.AppLockController
 import com.novelreader.app.system.GuanyeLiveNotificationManager
 import kotlinx.coroutines.CoroutineScope
@@ -76,6 +77,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import java.io.File
@@ -150,6 +152,9 @@ class GuanyeApp : Application() {
         private set
 
     lateinit var customApiAndOpdsStateHolder: CustomApiAndOpdsStateHolder
+        private set
+
+    lateinit var ttsSpeechDriver: AndroidTtsSpeechDriver
         private set
 
     lateinit var ttsPlaybackController: TtsPlaybackController
@@ -343,7 +348,15 @@ class GuanyeApp : Application() {
             updateCustomApiToken(syncCoordinator.savedCustomApiToken())
         }
 
-        ttsPlaybackController = TtsPlaybackController()
+        ttsSpeechDriver = AndroidTtsSpeechDriver(
+            context = applicationContext,
+            scope = appScope,
+            qingYueBridge = qingYueTtsRuntimeBridge
+        )
+        ttsPlaybackController = TtsPlaybackController(
+            driver = ttsSpeechDriver,
+            onRequestNextChapter = { loadNextChapterForTts() }
+        )
         ttsSettingsStateHolder = TtsSettingsStateHolder()
         translationOcrStateHolder = TranslationAndOcrStateHolder()
         bilingualDiskCache = BilingualDiskCache(File(cacheDir, "BilingualCache"))
@@ -557,6 +570,39 @@ class GuanyeApp : Application() {
         _databaseEpoch.value += 1
     }
 
+    private fun loadNextChapterForTts() {
+        val current = ttsPlaybackController.state.value
+        if (current.bookId.isBlank()) return
+        val nextIndex = current.chapterIndex + 1
+        appScope.launch(Dispatchers.IO) {
+            val book = database.bookDao().getById(current.bookId) ?: return@launch
+            val nextChapter = database.chapterDao().getChapterByIndex(book.id, nextIndex) ?: return@launch
+            val content = when {
+                !nextChapter.cachedContent.isNullOrEmpty() -> nextChapter.cachedContent!!
+                book.sourceType == BookSourceType.LOCAL_TXT || book.sourceType == BookSourceType.LOCAL_EPUB -> {
+                    localBookImporter.loadReaderChapters(book).firstOrNull { it.index == nextIndex }?.content.orEmpty()
+                }
+                else -> {
+                    runCatching {
+                        resolveProviderForBook(book)?.fetchContent(book.toDescriptor(), nextChapter.toMeta()).orEmpty()
+                    }.getOrDefault("")
+                }
+            }
+            if (content.isNotBlank()) {
+                database.bookDao().updateReadingPosition(book.id, nextIndex, 0, System.currentTimeMillis())
+                ttsPlaybackController.loadChapter(
+                    bookId = book.id,
+                    bookTitle = book.title,
+                    chapterIndex = nextIndex,
+                    chapterTitle = nextChapter.title,
+                    chapterContent = content,
+                    startParagraphIndex = 0,
+                    autoPlay = true
+                )
+            }
+        }
+    }
+
     override fun onTerminate() {
         backgroundBackupCoordinator.cancelActive()
         appScope.cancel()
@@ -564,6 +610,7 @@ class GuanyeApp : Application() {
         wifiTransferServer.stop()
         updateRadarService.cancel()
         ttsPlaybackController.stop()
+        ttsSpeechDriver.release()
         super.onTerminate()
     }
 }
@@ -584,6 +631,8 @@ internal fun BookEntity.toDescriptor(): BookDescriptor = BookDescriptor(
 private class AppThemeLiveBridgeStore(
     override val assetStore: ThemeAssetStore
 ) : ThemeLiveBridgeStore {
+
+    override val appVersion: String = "0.3.21"
 
     @Volatile
     private var holder: ThemeStudioStateHolder? = null

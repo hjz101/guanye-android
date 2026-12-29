@@ -42,7 +42,7 @@ data class ThemeLiveBridgeEvent(
  * can bind live theme edits cleanly without coupling to Android UI/Context.
  */
 interface ThemeLiveBridgeStore {
-    val appVersion: String get() = "0.3.9"
+    val appVersion: String get() = "0.3.21"
     var appearanceMode: AppAppearanceMode
     val activePack: ThemePack
     val allPacks: List<ThemePack>

@@ -62,7 +62,7 @@ class ProvidersV21AlignmentTest {
                 bookSourceName = "AES测试源"
             )
             val cookieJar = LegadoCookieJar()
-            val netClient = LegadoNetworkClient(cookieJar = cookieJar)
+            val netClient = LegadoNetworkClient(cookieJar = cookieJar, allowLoopbackForTesting = true)
             val ctx = LegadoJsContext(
                 result = "",
                 rawContent = "",
@@ -176,7 +176,7 @@ class ProvidersV21AlignmentTest {
 
             // loginHeader is injected automatically on requests
             cookieJar.setLoginHeader(sourceKey, """{"Authorization":"Bearer login_hdr_99"}""")
-            val net = LegadoNetworkClient(cookieJar = cookieJar)
+            val net = LegadoNetworkClient(cookieJar = cookieJar, allowLoopbackForTesting = true)
             net.fetch("/ping", baseUrl = sourceKey, sourceKey = sourceKey, enabledCookieJar = true)
             assertEquals("Bearer login_hdr_99", capturedAuth.get())
 

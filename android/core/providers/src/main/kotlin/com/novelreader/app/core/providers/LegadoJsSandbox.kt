@@ -260,7 +260,8 @@ class LegadoJsSandbox(
                                 url = url,
                                 headers = headerMap,
                                 timeoutMs = timeoutMs,
-                                followRedirects = followRedirects
+                                followRedirects = followRedirects,
+                                allowLoopback = context.networkClient?.allowLoopbackForTesting == true
                             )
                         }.getOrNull()
                         if (resp == null) {

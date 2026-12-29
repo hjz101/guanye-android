@@ -308,6 +308,32 @@ class LocalBookImporter(
             }
         }
 
+    suspend fun reparseTxtChapters(book: BookEntity): Int = withContext(Dispatchers.IO) {
+        val txtFile = localTxtFile(book) ?: return@withContext book.totalChapters
+        val rawBytes = txtFile.readBytes()
+        val decoded = TxtEncodingSniffer.decodeNormalized(rawBytes)
+        txtFile.writeText(decoded.text, StandardCharsets.UTF_8)
+        val scanned = TxtChapterScanner.scanAutomatic(decoded.text)
+        val chapters = scanned.map { meta ->
+            ChapterEntity(
+                bookId = book.id,
+                index = meta.index,
+                title = meta.title,
+                byteOffset = meta.byteOffset,
+                byteLength = meta.byteLength
+            )
+        }
+        database.chapterDao().deleteForBook(book.id)
+        database.chapterDao().upsertAll(chapters)
+        database.bookDao().upsert(
+            book.copy(
+                totalChapters = chapters.size,
+                currentChapterIndex = book.currentChapterIndex.coerceIn(0, (chapters.size - 1).coerceAtLeast(0))
+            )
+        )
+        chapters.size
+    }
+
     suspend fun convertTxtBookToEpub(
         book: BookEntity,
         replaceRules: List<ReplaceRuleEntity> = emptyList()
@@ -396,7 +422,7 @@ class LocalBookImporter(
             }
         }
 
-    private fun resolveDisplayName(context: Context, uri: Uri): String? {
+    fun resolveDisplayName(context: Context, uri: Uri): String? {
         runCatching {
             context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) {

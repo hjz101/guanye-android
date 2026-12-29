@@ -81,6 +81,7 @@ class GuanyeLiveNotificationManager(private val context: Context) {
 
     fun publishRecentBookShortcuts(books: List<BookEntity>) {
         val recent = books
+            .filterNot { it.isPrivate }
             .sortedByDescending { it.lastReadAt }
             .take(MAX_DYNAMIC_SHORTCUTS)
         val shortcuts = recent.map { book ->

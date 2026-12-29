@@ -154,7 +154,7 @@ class LegadoProviderAndPhase2ServicesTest {
                 )
             )
 
-            val networkClient = LegadoNetworkClient()
+            val networkClient = LegadoNetworkClient(allowLoopbackForTesting = true)
             val provider = LegadoProvider(source, networkClient = networkClient)
 
             // Search + cookie persistence

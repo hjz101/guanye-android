@@ -1,3 +1,14 @@
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        // Override AGP 8.13.2 bundled R8 with R8 9.6.3 for full Kotlin 2.4 metadata support
+        classpath("com.android.tools:r8:9.6.3")
+    }
+}
+
 plugins {
     alias(libs.plugins.android.application) apply false
     alias(libs.plugins.android.library) apply false

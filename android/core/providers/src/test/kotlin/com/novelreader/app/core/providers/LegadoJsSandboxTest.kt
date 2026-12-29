@@ -85,7 +85,7 @@ class LegadoJsSandboxTest {
             val engine = LegadoRuleEngine(
                 baseUrl = "http://127.0.0.1:$port",
                 jsEvaluator = sandbox,
-                networkClient = LegadoNetworkClient()
+                networkClient = LegadoNetworkClient(allowLoopbackForTesting = true)
             )
             val ajaxResp = engine.evaluateString("<js>java.ajax('/ping')</js>", "")
             assertEquals("AJAX_OK_PAYLOAD", ajaxResp)

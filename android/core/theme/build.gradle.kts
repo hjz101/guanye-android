@@ -50,9 +50,6 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)
 
-    implementation(libs.ktor.server.core)
-    implementation(libs.ktor.server.cio)
-    implementation(libs.nanohttpd)
     implementation(libs.okhttp)
 
     testImplementation(libs.junit)

@@ -525,6 +525,7 @@ fun Modifier.liquidGlassSurface(
 
             val shader = remember { RuntimeShader(LiquidGlassShaders.SURFACE_OPTICS_AGSL) }
             val shaderBrush = remember(shader) { ShaderBrush(shader) }
+            val uniformsInitialized = remember(shader) { BooleanArray(1) }
 
             this
                 .shadow(
@@ -537,9 +538,11 @@ fun Modifier.liquidGlassSurface(
                 .drawWithCache {
                     val outline = shape.createOutline(size, layoutDirection, this)
                     val cornerRadiusPx = extractCornerRadiusPx(outline, size)
-                    val shouldUpdateUniforms = throttleGuard.shouldResampleBackdrop(System.nanoTime())
+                    val shouldUpdateUniforms = !uniformsInitialized[0] ||
+                        throttleGuard.shouldResampleBackdrop(System.nanoTime())
 
                     if (shouldUpdateUniforms) {
+                        uniformsInitialized[0] = true
                         shader.setFloatUniform("resolution", max(1f, size.width), max(1f, size.height))
                         shader.setFloatUniform("cornerRadius", cornerRadiusPx)
                         shader.setFloatUniform(
@@ -632,8 +635,11 @@ fun Modifier.liquidGlassBackdrop(
         GlassMaterialStyle.SOLID -> 0f
     }
 
+    val effectInitialized = remember { BooleanArray(1) }
     this.graphicsLayer {
-        if (size.width > 1f && size.height > 1f && throttleGuard.shouldResampleBackdrop(System.nanoTime())) {
+        val shouldApply = !effectInitialized[0] || throttleGuard.shouldResampleBackdrop(System.nanoTime())
+        if (size.width > 1f && size.height > 1f && shouldApply) {
+            effectInitialized[0] = true
             renderEffect = LiquidGlassShaders.createBackdropRenderEffect(
                 widthPx = size.width,
                 heightPx = size.height,

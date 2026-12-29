@@ -6,7 +6,11 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.FrameMetrics
 import android.view.KeyEvent
+import android.view.Window
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -31,6 +35,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -129,8 +134,10 @@ import com.novelreader.app.core.uiglass.DockVisibilityStore
 import com.novelreader.app.core.uiglass.GroupedStudyCanvas
 import com.novelreader.app.core.uiglass.LiquidGlassCapsuleButton
 import com.novelreader.app.core.uiglass.LiquidGlassProminentButton
+import com.novelreader.app.core.uiglass.LiquidGlassThrottleGuard
 import com.novelreader.app.core.uiglass.LocalDockOwnerTab
 import com.novelreader.app.core.uiglass.LocalDockVisibilityStore
+import com.novelreader.app.core.uiglass.LocalLiquidGlassThrottleGuard
 import com.novelreader.app.core.uiglass.RootTab
 import com.novelreader.app.core.uiglass.liquidGlassSurface
 import com.novelreader.app.feature.bookshelf.BookCollectionUi
@@ -440,7 +447,25 @@ private fun GuanyeMainContent(
     val backupState by app.backgroundBackupCoordinator.state.collectAsState()
     val eyeCareConfig by app.eyeCareConfig.collectAsState()
     val sceneAutomationConfig by app.sceneAutomationConfig.collectAsState()
-    val books by app.database.bookDao().observeBookshelf().collectAsState(initial = emptyList())
+    val booksOrNull by app.database.bookDao().observeBookshelf().collectAsState(initial = null)
+    val booksLoaded = booksOrNull != null
+    val books = booksOrNull.orEmpty()
+    val publicBooks = remember(books) { books.filterNot { it.isPrivate } }
+    val publicBookIdSet = remember(publicBooks) { publicBooks.mapTo(mutableSetOf()) { it.id } }
+    val glassThrottleGuard = remember { LiquidGlassThrottleGuard() }
+    DisposableEffect(activity, glassThrottleGuard) {
+        val listener = Window.OnFrameMetricsAvailableListener { _, frameMetrics, _ ->
+            val durationNs = frameMetrics.getMetric(FrameMetrics.TOTAL_DURATION)
+            if (durationNs > 0L) {
+                glassThrottleGuard.recordFrameDurationNanos(durationNs)
+            }
+        }
+        val metricsHandler = Handler(Looper.getMainLooper())
+        runCatching { activity.window.addOnFrameMetricsAvailableListener(listener, metricsHandler) }
+        onDispose {
+            runCatching { activity.window.removeOnFrameMetricsAvailableListener(listener) }
+        }
+    }
     val bookSources by app.database.bookSourceDao().observeAll().collectAsState(initial = emptyList())
     val readingSessions by app.database.readingSessionDao().observeAll().collectAsState(initial = emptyList())
     val replaceRules by app.database.ruleDao().observeReplaceRules().collectAsState(initial = emptyList())
@@ -610,10 +635,10 @@ private fun GuanyeMainContent(
         }
     }
 
-    LaunchedEffect(books, readingSessions, palette) {
+    LaunchedEffect(publicBooks, readingSessions, palette) {
         withContext(Dispatchers.IO) {
-            app.liveNotificationManager.publishRecentBookShortcuts(books)
-            val recentBook = books.maxByOrNull { it.lastReadAt }
+            app.liveNotificationManager.publishRecentBookShortcuts(publicBooks)
+            val recentBook = publicBooks.maxByOrNull { it.lastReadAt }
             val todayKey = JournalStatsCalculator.todayKey()
             val heatmap = MonthlyReportCalculator.computeHeatmap(readingSessions)
             val todayMinutes = heatmap[todayKey] ?: 0
@@ -745,11 +770,11 @@ private fun GuanyeMainContent(
         }
     }
 
-    val aiHubArchivedBooks = remember(books, allCharacters, allForeshadowings, allWorldbuilding) {
+    val aiHubArchivedBooks = remember(publicBooks, allCharacters, allForeshadowings, allWorldbuilding) {
         val charsByBook = allCharacters.groupBy { it.bookId }
         val cluesByBook = allForeshadowings.groupBy { it.bookId }
         val codexByBook = allWorldbuilding.groupBy { it.bookId }
-        books.mapNotNull { b ->
+        publicBooks.mapNotNull { b ->
             val charCount = charsByBook[b.id]?.size ?: 0
             val clueCount = cluesByBook[b.id]?.size ?: 0
             val codexCount = codexByBook[b.id]?.size ?: 0
@@ -767,8 +792,8 @@ private fun GuanyeMainContent(
         }
     }
 
-    val aiHubCatchupBriefs = remember(books) {
-        books.filter { it.unreadChapterCount > 0 }.take(5).map { b ->
+    val aiHubCatchupBriefs = remember(publicBooks) {
+        publicBooks.filter { it.unreadChapterCount > 0 }.take(5).map { b ->
             ButlerCatchupBriefUi(
                 bookId = b.id,
                 bookTitle = b.title,
@@ -778,9 +803,9 @@ private fun GuanyeMainContent(
         }
     }
 
-    val aiHubDailyEcho = remember(allNotes, books) {
-        val note = allNotes.firstOrNull() ?: return@remember null
-        val bookTitle = books.firstOrNull { it.id == note.bookId }?.title ?: "阅读笔记"
+    val aiHubDailyEcho = remember(allNotes, publicBooks, publicBookIdSet) {
+        val note = allNotes.firstOrNull { it.bookId in publicBookIdSet } ?: return@remember null
+        val bookTitle = publicBooks.firstOrNull { it.id == note.bookId }?.title ?: "阅读笔记"
         DailyMemoryEchoUi(
             bookId = note.bookId,
             bookTitle = bookTitle,
@@ -790,8 +815,8 @@ private fun GuanyeMainContent(
         )
     }
 
-    val aiHubMindMapNodes = remember(allForeshadowings, allWorldbuilding) {
-        val clueNodes = allForeshadowings.map { f ->
+    val aiHubMindMapNodes = remember(allForeshadowings, allWorldbuilding, publicBookIdSet) {
+        val clueNodes = allForeshadowings.filter { it.bookId in publicBookIdSet }.map { f ->
             PlotMindMapNodeUi(
                 id = "clue-${f.id}",
                 bookId = f.bookId,
@@ -802,7 +827,7 @@ private fun GuanyeMainContent(
                 categoryLabel = if (f.statusRaw == "resolved") "已回收伏笔" else "伏笔"
             )
         }
-        val codexNodes = allWorldbuilding.map { w ->
+        val codexNodes = allWorldbuilding.filter { it.bookId in publicBookIdSet }.map { w ->
             PlotMindMapNodeUi(
                 id = "codex-${w.id}",
                 bookId = w.bookId,
@@ -1368,6 +1393,21 @@ private fun GuanyeMainContent(
         }
     }
 
+    var pendingPngExportBytes by remember { mutableStateOf<ByteArray?>(null) }
+    val exportPngFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("image/png")
+    ) { uri ->
+        val bytes = pendingPngExportBytes
+        pendingPngExportBytes = null
+        if (uri != null && bytes != null) {
+            scope.launch(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out -> out.write(bytes) }
+                }
+            }
+        }
+    }
+
     val exportTextFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/plain")
     ) { uri ->
@@ -1430,50 +1470,45 @@ private fun GuanyeMainContent(
         }
     }
 
-    LaunchedEffect(pendingDeepLink, books) {
+    LaunchedEffect(pendingDeepLink, books, booksLoaded) {
         val link = pendingDeepLink ?: return@LaunchedEffect
-        when (link) {
-            GuanyeDeepLink.Resume -> {
-                val target = books.maxByOrNull { it.lastReadAt }
-                if (target != null) openBookByMediaType(target)
-            }
-            GuanyeDeepLink.Appearance -> {
-                closeMediaSession()
-                selectTab(RootTab.SETTINGS)
-            }
-            GuanyeDeepLink.Notes -> {
-                closeMediaSession()
-                selectTab(RootTab.JOURNAL)
-            }
-            GuanyeDeepLink.AiCompanion -> {
-                closeMediaSession()
-                selectTab(RootTab.AI_COMPANION)
-            }
-            is GuanyeDeepLink.LegadoImportBookSource -> {
-                closeMediaSession()
-                selectTab(RootTab.SETTINGS)
-                link.srcUrl?.let { src ->
-                    importLegadoSourcesFromUrl(src)
+        when (val resolution = GuanyeDeepLinkRouter.resolve(link, books, booksLoaded)) {
+            DeepLinkResolution.WaitForBooks -> return@LaunchedEffect
+            DeepLinkResolution.NoOp -> Unit
+            is DeepLinkResolution.OpenBook -> {
+                if (resolution.requiresBiometric) {
+                    app.appLockController.authenticateSensitiveAccess(
+                        activity = activity,
+                        onSuccess = { openBookByMediaType(resolution.book) }
+                    )
+                } else {
+                    openBookByMediaType(resolution.book)
                 }
             }
-            is GuanyeDeepLink.OpenBook -> {
-                val target = link.bookId?.let { id -> books.firstOrNull { it.id == id } }
-                    ?: books.maxByOrNull { it.lastReadAt }
-                if (target != null) openBookByMediaType(target)
+            is DeepLinkResolution.OpenAudiobook -> {
+                resolution.sleepMinutes?.let { app.ttsPlaybackController.setSleepTimerMinutes(it) }
+                openAudiobookForBook(resolution.book)
             }
-            is GuanyeDeepLink.Search -> {
+            is DeepLinkResolution.OpenSearch -> {
                 closeMediaSession()
-                searchInitialQuery = link.query.orEmpty()
+                searchInitialQuery = resolution.query
                 searchInitialMode = SearchOverlayMode.ONLINE_AGGREGATE
                 selectTab(RootTab.SEARCH)
             }
-            is GuanyeDeepLink.Audio -> {
-                link.sleepMinutes?.let { app.ttsPlaybackController.setSleepTimerMinutes(it) }
-                val target = books.maxByOrNull { it.lastReadAt }
-                if (target != null) openAudiobookForBook(target)
+            is DeepLinkResolution.ImportLegadoSource -> {
+                closeMediaSession()
+                selectTab(RootTab.SETTINGS)
+                resolution.srcUrl?.let { src -> importLegadoSourcesFromUrl(src) }
             }
-            is GuanyeDeepLink.Unknown -> {
-                selectTab(RootTab.BOOKSHELF)
+            is DeepLinkResolution.SelectTabOnly -> {
+                closeMediaSession()
+                val tab = when (resolution.target) {
+                    "SETTINGS" -> RootTab.SETTINGS
+                    "JOURNAL" -> RootTab.JOURNAL
+                    "AI_COMPANION" -> RootTab.AI_COMPANION
+                    else -> RootTab.BOOKSHELF
+                }
+                selectTab(tab)
             }
         }
         onConsumeDeepLink()
@@ -1481,19 +1516,20 @@ private fun GuanyeMainContent(
 
     LaunchedEffect(pendingIncomingUri) {
         val uri = pendingIncomingUri ?: return@LaunchedEffect
-        val lower = uri.toString().lowercase()
         scope.launch {
-            when {
-                lower.endsWith(".qtheme") || lower.endsWith(".red") || lower.endsWith(".qitheme") ||
-                    lower.endsWith(".qipreset") || lower.endsWith(".styles") -> {
+            val displayName = withContext(Dispatchers.IO) {
+                app.localBookImporter.resolveDisplayName(context, uri)
+            }
+            when (GuanyeDeepLinkRouter.classifyIncomingFile(displayName, uri.toString())) {
+                IncomingFileKind.THEME -> {
                     runCatching { app.localBookImporter.importThemeFromUri(context, uri) }
                         .onSuccess { app.themeStudioStateHolder.addImportedPack(it.pack, activate = true) }
                 }
-                lower.endsWith(".ttf") || lower.endsWith(".otf") || lower.endsWith(".ttc") -> {
+                IncomingFileKind.FONT -> {
                     runCatching { app.localBookImporter.importFontFromUri(context, uri) }
                         .onSuccess { app.themeStudioStateHolder.addImportedFont(it) }
                 }
-                else -> {
+                IncomingFileKind.BOOK -> {
                     runCatching { app.localBookImporter.importBookFromUri(context, uri) }
                         .onSuccess { openBookByMediaType(it) }
                 }
@@ -1505,7 +1541,8 @@ private fun GuanyeMainContent(
     ProvideAppSkinPalette(palette = palette) {
         CompositionLocalProvider(
             LocalDockVisibilityStore provides dockVisibility,
-            LocalDockOwnerTab provides selectedTab
+            LocalDockOwnerTab provides selectedTab,
+            LocalLiquidGlassThrottleGuard provides glassThrottleGuard
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 BackHandler(
@@ -1630,7 +1667,25 @@ private fun GuanyeMainContent(
                                         }
                                     }
                                 },
-                                onOpenTxtRepair = { book -> openBookByMediaType(book) },
+                                onOpenTxtRepair = { book ->
+                                    scope.launch {
+                                        runCatching { app.localBookImporter.reparseTxtChapters(book) }
+                                            .onSuccess { count ->
+                                                app.diagnosticLogStore.info(
+                                                    DiagnosticLogCategory.READER,
+                                                    "TXT 章节修复完成：《${book.title}》共重分 $count 章"
+                                                )
+                                                openBookByMediaType(book.copy(totalChapters = count))
+                                            }
+                                            .onFailure { err ->
+                                                app.diagnosticLogStore.error(
+                                                    DiagnosticLogCategory.READER,
+                                                    "TXT 章节修复失败：${err.message}"
+                                                )
+                                                openBookByMediaType(book)
+                                            }
+                                    }
+                                },
                                 radarState = radarUiState,
                                 onStartRadar = ::startUpdateRadar,
                                 onCancelRadar = { app.updateRadarService.cancel() },
@@ -1701,15 +1756,17 @@ private fun GuanyeMainContent(
                                     }
                                 },
                                 onExportBooklistPoster = { title, _, selected ->
-                                    val md = buildString {
-                                        appendLine("# $title")
-                                        appendLine()
-                                        selected.forEachIndexed { idx, b ->
-                                            appendLine("${idx + 1}. 《${b.title}》 — ${b.author}")
+                                    scope.launch(Dispatchers.Default) {
+                                        val png = GuanyeCardImageExporter.renderBooklistPosterPng(
+                                            title = title,
+                                            books = selected,
+                                            palette = palette
+                                        )
+                                        withContext(Dispatchers.Main) {
+                                            pendingPngExportBytes = png
+                                            exportPngFileLauncher.launch("guanye-booklist.png")
                                         }
                                     }
-                                    pendingTextExportContent = md
-                                    exportTextFileLauncher.launch("guanye-booklist.md")
                                 },
                                 privateBookIds = remember(books) {
                                     books.filter { it.isPrivate }.mapTo(mutableSetOf()) { it.id }
@@ -1901,20 +1958,20 @@ private fun GuanyeMainContent(
                                 dailyEcho = aiHubDailyEcho,
                                 catchupBriefs = aiHubCatchupBriefs,
                                 archivedBooks = aiHubArchivedBooks,
-                                unarchivedBookCount = (books.size - aiHubArchivedBooks.size).coerceAtLeast(0),
+                                unarchivedBookCount = (publicBooks.size - aiHubArchivedBooks.size).coerceAtLeast(0),
                                 mindMapNodes = aiHubMindMapNodes,
                                 brainHits = brainHits,
                                 onSubmitBrainSearch = { query ->
                                     scope.launch(Dispatchers.Default) {
                                         val docs = GlobalKnowledgeBrainService.collectDocuments(
-                                            books = books.map { b ->
+                                            books = publicBooks.map { b ->
                                                 KnowledgeBrainBookInput(
                                                     id = b.id,
                                                     title = b.title,
                                                     currentChapterIndex = b.currentChapterIndex
                                                 )
                                             },
-                                            notes = allNotes.map { n ->
+                                            notes = allNotes.filter { it.bookId in publicBookIdSet }.map { n ->
                                                 KnowledgeBrainNoteInput(
                                                     id = n.id,
                                                     bookId = n.bookId,
@@ -1924,7 +1981,7 @@ private fun GuanyeMainContent(
                                                     content = n.content
                                                 )
                                             },
-                                            characters = allCharacters.map { c ->
+                                            characters = allCharacters.filter { it.bookId in publicBookIdSet }.map { c ->
                                                 KnowledgeBrainCharacterInput(
                                                     id = c.id,
                                                     bookId = c.bookId,
@@ -1935,7 +1992,7 @@ private fun GuanyeMainContent(
                                                     lastSeenChapterIndex = c.lastMentionChapterIndex
                                                 )
                                             },
-                                            worldbuilding = allWorldbuilding.map { w ->
+                                            worldbuilding = allWorldbuilding.filter { it.bookId in publicBookIdSet }.map { w ->
                                                 KnowledgeBrainCodexInput(
                                                     id = w.id,
                                                     bookId = w.bookId,
@@ -1945,7 +2002,7 @@ private fun GuanyeMainContent(
                                                     firstChapterIndex = w.firstChapterIndex
                                                 )
                                             },
-                                            clues = allForeshadowings.map { f ->
+                                            clues = allForeshadowings.filter { it.bookId in publicBookIdSet }.map { f ->
                                                 KnowledgeBrainClueInput(
                                                     id = f.id,
                                                     bookId = f.bookId,
@@ -2601,18 +2658,36 @@ private fun GuanyeMainContent(
                                             val trimmed = localSearchHolder.startSearch(query) ?: return@SearchOverlayScreen
                                             scope.launch {
                                                 runCatching {
-                                                    val sources = withContext(Dispatchers.IO) {
-                                                        books.map { b ->
-                                                            LocalLibraryBookSearchSource(
-                                                                book = b,
-                                                                chapters = app.database.chapterDao().getChaptersForBook(b.id),
-                                                                bookmarks = app.database.bookmarkDao().getForBook(b.id),
-                                                                notes = app.database.bookmarkDao().getNotesForBook(b.id),
-                                                                localTxtFile = app.localBookImporter.localTxtFile(b)
+                                                    val likePattern = "%$trimmed%"
+                                                    val service = LocalLibrarySearchService()
+                                                    withContext(Dispatchers.IO) {
+                                                        val aggregated = mutableListOf<com.novelreader.app.core.providers.LocalLibrarySearchHit>()
+                                                        for (b in publicBooks) {
+                                                            val localTxt = app.localBookImporter.localTxtFile(b)
+                                                            val chapters = if (localTxt != null) {
+                                                                app.database.chapterDao().getTxtIndexedChapters(b.id)
+                                                            } else {
+                                                                app.database.chapterDao().searchCachedMatching(b.id, likePattern)
+                                                            }
+                                                            val bookmarks = app.database.bookmarkDao().searchMatchingBookmarks(b.id, likePattern)
+                                                            val notes = app.database.bookmarkDao().searchMatchingNotes(b.id, likePattern)
+                                                            if (chapters.isEmpty() && bookmarks.isEmpty() && notes.isEmpty()) continue
+                                                            aggregated += service.search(
+                                                                query = trimmed,
+                                                                books = listOf(
+                                                                    LocalLibraryBookSearchSource(
+                                                                        book = b,
+                                                                        chapters = chapters,
+                                                                        bookmarks = bookmarks,
+                                                                        notes = notes,
+                                                                        localTxtFile = localTxt
+                                                                    )
+                                                                )
                                                             )
+                                                            if (aggregated.size >= 120) break
                                                         }
+                                                        aggregated
                                                     }
-                                                    LocalLibrarySearchService().search(query = trimmed, books = sources)
                                                 }.onSuccess { hits ->
                                                     localSearchHolder.setResults(
                                                         hits.map { h ->
@@ -3092,28 +3167,42 @@ private fun GuanyeMainContent(
                                 }
                             },
                             onExportQuoteCard = { quoteText, paperName ->
-                                pendingTextExportContent = buildString {
-                                    appendLine("「$quoteText」")
-                                    appendLine()
-                                    appendLine("—— 《${session.book.title}》 · ${session.book.author}（$paperName）")
+                                scope.launch(Dispatchers.Default) {
+                                    val png = GuanyeCardImageExporter.renderQuoteCardPng(
+                                        bookTitle = session.book.title,
+                                        author = session.book.author,
+                                        quoteText = quoteText,
+                                        paperLabel = paperName,
+                                        palette = palette
+                                    )
+                                    val safe = NotesAndVocabularyExporter.sanitizeFilename(session.book.title)
+                                    withContext(Dispatchers.Main) {
+                                        pendingPngExportBytes = png
+                                        exportPngFileLauncher.launch("$safe-quote.png")
+                                    }
                                 }
-                                val safe = NotesAndVocabularyExporter.sanitizeFilename(session.book.title)
-                                exportTextFileLauncher.launch("$safe-quote.txt")
                             },
                             mascotDrawableResId = activeMascotResId,
                             initialVocabulary = vocabularyEntities,
                             onExportCompletionCard = { summaryText, stars ->
-                                pendingTextExportContent = buildString {
-                                    appendLine("《${session.book.title}》完结纪念卡片（${"★".repeat(stars.coerceIn(1, 5))}）")
-                                    appendLine()
-                                    appendLine(summaryText)
+                                scope.launch(Dispatchers.Default) {
+                                    val png = GuanyeCardImageExporter.renderCompletionCardPng(
+                                        bookTitle = session.book.title,
+                                        author = session.book.author,
+                                        summaryText = summaryText,
+                                        stars = stars,
+                                        palette = palette
+                                    )
+                                    val safe = NotesAndVocabularyExporter.sanitizeFilename(session.book.title)
+                                    withContext(Dispatchers.Main) {
+                                        pendingPngExportBytes = png
+                                        exportPngFileLauncher.launch("$safe-completion-card.png")
+                                    }
+                                    app.diagnosticLogStore.info(
+                                        DiagnosticLogCategory.READER,
+                                        "导出完结纪念卡片 PNG：《${session.book.title}》（$stars 星）"
+                                    )
                                 }
-                                val safe = NotesAndVocabularyExporter.sanitizeFilename(session.book.title)
-                                exportTextFileLauncher.launch("$safe-completion-card.txt")
-                                app.diagnosticLogStore.info(
-                                    DiagnosticLogCategory.READER,
-                                    "导出完结纪念卡片：《${session.book.title}》（$stars 星）"
-                                )
                             }
                         )
                     }

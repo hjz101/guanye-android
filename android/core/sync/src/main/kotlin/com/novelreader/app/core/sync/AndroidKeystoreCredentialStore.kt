@@ -121,7 +121,8 @@ class AesGcmCredentialCipher(
  */
 class AndroidKeystoreCredentialStore private constructor(
     private val prefs: SharedPreferences,
-    private val cipher: AesGcmCredentialCipher
+    private val cipher: AesGcmCredentialCipher,
+    private val onResetKeystoreAlias: (() -> Unit)? = null
 ) : CredentialStore {
 
     constructor(
@@ -130,12 +131,18 @@ class AndroidKeystoreCredentialStore private constructor(
         keyAlias: String = DEFAULT_KEY_ALIAS
     ) : this(
         prefs = context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE),
-        cipher = AesGcmCredentialCipher { getOrCreateKeystoreKey(keyAlias) }
+        cipher = AesGcmCredentialCipher { getOrCreateKeystoreKey(keyAlias) },
+        onResetKeystoreAlias = { deleteKeystoreKey(keyAlias) }
     )
 
     override fun get(account: String): String? {
         val encoded = prefs.getString(account, null) ?: return null
-        return runCatching { cipher.decrypt(encoded, associatedData = account) }.getOrNull()
+        return runCatching { cipher.decrypt(encoded, associatedData = account) }
+            .onFailure {
+                // Remove undecryptable entry (e.g. after OS restore or invalidated Keystore alias)
+                prefs.edit().remove(account).apply()
+            }
+            .getOrNull()
     }
 
     override fun set(account: String, secret: String) {
@@ -143,7 +150,14 @@ class AndroidKeystoreCredentialStore private constructor(
             remove(account)
             return
         }
-        val encoded = cipher.encrypt(secret, associatedData = account)
+        val encoded = try {
+            cipher.encrypt(secret, associatedData = account)
+        } catch (err: java.security.GeneralSecurityException) {
+            val reset = onResetKeystoreAlias ?: throw err
+            reset()
+            prefs.edit().clear().apply()
+            cipher.encrypt(secret, associatedData = account)
+        }
         prefs.edit().putString(account, encoded).apply()
     }
 
@@ -161,6 +175,21 @@ class AndroidKeystoreCredentialStore private constructor(
         const val DEFAULT_PREFS_NAME = "guanye_keystore_credentials_v1"
         const val DEFAULT_KEY_ALIAS = "com.novelreader.app.credentials.aes256gcm.v1"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+
+        internal fun forTestingWithReset(
+            prefs: SharedPreferences,
+            cipher: AesGcmCredentialCipher,
+            onResetKeystoreAlias: () -> Unit
+        ): AndroidKeystoreCredentialStore = AndroidKeystoreCredentialStore(prefs, cipher, onResetKeystoreAlias)
+
+        private fun deleteKeystoreKey(alias: String) {
+            runCatching {
+                val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+                if (keyStore.containsAlias(alias)) {
+                    keyStore.deleteEntry(alias)
+                }
+            }
+        }
 
         private fun getOrCreateKeystoreKey(alias: String): SecretKey {
             val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
