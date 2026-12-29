@@ -14,6 +14,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.novelreader.app.core.providers.AudioExcerptClipStore
+import com.novelreader.app.core.providers.LegadoNetworkClient
 import com.novelreader.app.core.providers.QingYueTtsRuntimeBridge
 import com.novelreader.app.core.reader.tts.TtsDialogueRole
 import com.novelreader.app.core.reader.tts.TtsEngineConfig
@@ -67,7 +68,14 @@ class AndroidTtsSpeechDriver(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val generation = AtomicLong(0L)
-    private val audioCacheDir = File(context.cacheDir, "tts_audio").apply { mkdirs() }
+    private val audioCacheDir = File(context.cacheDir, "tts_audio").apply {
+        mkdirs()
+        // Purge any orphaned temp audio clips left behind by previous interrupted sessions
+        listFiles()?.forEach { runCatching { it.delete() } }
+    }
+
+    @Volatile
+    private var activeAudioFile: File? = null
 
     @Volatile
     private var textToSpeech: TextToSpeech? = null
@@ -128,16 +136,20 @@ class AndroidTtsSpeechDriver(
                     val ext = AudioExcerptClipStore.sniffFileExtension(bytes)
                     val outFile = File(audioCacheDir, "utt_${token}.$ext")
                     outFile.writeBytes(bytes)
+                    activeAudioFile?.let { prev -> if (prev != outFile) runCatching { prev.delete() } }
+                    activeAudioFile = outFile
                     playViaMediaService(
                         token = token,
                         file = outFile,
                         rate = rate,
                         onComplete = {
-                            outFile.delete()
+                            if (activeAudioFile == outFile) activeAudioFile = null
+                            runCatching { outFile.delete() }
                             onComplete()
                         },
                         onError = { err ->
-                            outFile.delete()
+                            if (activeAudioFile == outFile) activeAudioFile = null
+                            runCatching { outFile.delete() }
                             if (config.autoFallbackToSystem) {
                                 speakViaSystemTts(token, cleanText, rate, pitch, onComplete, onError)
                             } else {
@@ -162,6 +174,8 @@ class AndroidTtsSpeechDriver(
         pendingUtterance = null
         activeHttpJob?.cancel()
         activeHttpJob = null
+        activeAudioFile?.let { f -> runCatching { f.delete() } }
+        activeAudioFile = null
         runCatching { textToSpeech?.stop() }
         mainHandler.post {
             runCatching {
@@ -340,7 +354,7 @@ class AndroidTtsSpeechDriver(
         controller.play()
     }
 
-    private fun synthesizeRemoteAudio(text: String, rate: Float, pitch: Float, config: TtsEngineConfig): ByteArray? {
+    private suspend fun synthesizeRemoteAudio(text: String, rate: Float, pitch: Float, config: TtsEngineConfig): ByteArray? {
         if (config.activeEngine == TtsEngineKind.EDGE_TTS) {
             return EdgeTtsWebSocketSynthesizer.synthesizeMp3(
                 client = httpClient,
@@ -352,21 +366,10 @@ class AndroidTtsSpeechDriver(
         }
 
         if (config.activeEngine == TtsEngineKind.OPENAI_COMPAT && config.openAiBaseUrl.isNotBlank()) {
-            val endpoint = config.openAiBaseUrl.trimEnd('/') + "/audio/speech"
-            val bodyJson = buildJsonObject {
-                put("model", config.openAiModel.ifBlank { "tts-1" })
-                put("voice", config.openAiVoice.ifBlank { "alloy" })
-                put("input", text)
-                put("speed", rate.toDouble())
-                put("response_format", config.openAiResponseFormat.ifBlank { "mp3" })
-            }.toString()
-            val req = Request.Builder()
-                .url(endpoint)
-                .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .build()
+            val req = buildOpenAiSpeechRequest(text = text, rate = rate, config = config)
             httpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return null
-                return resp.body?.bytes()
+                return readBoundedAudioBytes(resp.body)
             }
         }
 
@@ -383,7 +386,7 @@ class AndroidTtsSpeechDriver(
             synth.headers.forEach { (k, v) -> reqBuilder.header(k, v) }
             httpClient.newCall(reqBuilder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) return null
-                return resp.body?.bytes()
+                return readBoundedAudioBytes(resp.body)
             }
         }
 
@@ -407,7 +410,38 @@ class AndroidTtsSpeechDriver(
         }
         httpClient.newCall(reqBuilder.build()).execute().use { resp ->
             if (!resp.isSuccessful) return null
-            return resp.body?.bytes()
+            return readBoundedAudioBytes(resp.body)
         }
+    }
+
+    companion object {
+        private const val MAX_AUDIO_BYTES = EdgeTtsWebSocketSynthesizer.MAX_SYNTHESIS_AUDIO_BYTES
+
+        internal fun buildOpenAiSpeechRequest(
+            text: String,
+            rate: Float,
+            config: TtsEngineConfig
+        ): Request {
+            val endpoint = config.openAiBaseUrl.trimEnd('/') + "/audio/speech"
+            val bodyJson = buildJsonObject {
+                put("model", config.openAiModel.ifBlank { "tts-1" })
+                put("voice", config.openAiVoice.ifBlank { "alloy" })
+                put("input", text)
+                put("speed", rate.toDouble())
+                put("response_format", config.openAiResponseFormat.ifBlank { "mp3" })
+            }.toString()
+            val builder = Request.Builder()
+                .url(endpoint)
+                .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            val key = config.openAiApiKey.trim()
+            if (key.isNotEmpty()) {
+                val headerVal = if (key.startsWith("Bearer ", ignoreCase = true)) key else "Bearer $key"
+                builder.header("Authorization", headerVal)
+            }
+            return builder.build()
+        }
+
+        private fun readBoundedAudioBytes(body: okhttp3.ResponseBody?): ByteArray? =
+            runCatching { LegadoNetworkClient.readBodyUpTo(body, MAX_AUDIO_BYTES) }.getOrNull()
     }
 }

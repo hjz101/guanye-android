@@ -297,7 +297,7 @@ class LegadoNetworkClient(
             }
             .build()
 
-        internal fun readBodyUpTo(body: ResponseBody?, maxBytes: Int = MAX_RESPONSE_BYTES): ByteArray {
+        fun readBodyUpTo(body: ResponseBody?, maxBytes: Int = MAX_RESPONSE_BYTES): ByteArray {
             if (body == null) return ByteArray(0)
             val declared = body.contentLength()
             if (declared > maxBytes.toLong()) {

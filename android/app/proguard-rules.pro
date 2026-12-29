@@ -40,15 +40,13 @@
 # Media3 ExoPlayer & MediaSessionService
 -keep class androidx.media3.** { *; }
 
-# OkHttp / Ktor / Jsoup / Coil optional platform hooks
+# OkHttp / Jsoup / Coil optional platform hooks
 -dontwarn okhttp3.**
 -dontwarn okio.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.conscrypt.**
 -dontwarn org.openjsse.**
 -dontwarn org.slf4j.**
--dontwarn io.ktor.**
--dontwarn org.fusesource.jansi.**
 -dontwarn com.google.re2j.**
 -dontwarn javax.naming.**
 -dontwarn java.lang.management.**

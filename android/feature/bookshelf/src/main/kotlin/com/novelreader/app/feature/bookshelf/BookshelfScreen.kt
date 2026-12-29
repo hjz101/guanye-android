@@ -93,6 +93,7 @@ import com.novelreader.app.core.uiglass.CapsuleShape
 import com.novelreader.app.core.uiglass.DockVisibilityStore
 import com.novelreader.app.core.uiglass.GroupedStudyCanvas
 import com.novelreader.app.core.uiglass.GroupedStudyCard
+import com.novelreader.app.core.uiglass.LightweightStudyCard
 import com.novelreader.app.core.uiglass.LiquidGlassCapsuleButton
 import com.novelreader.app.core.uiglass.LiquidGlassIconOrb
 import com.novelreader.app.core.uiglass.LiquidGlassProminentButton
@@ -1424,7 +1425,7 @@ private fun BookshelfListBookRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
-    GroupedStudyCard(
+    LightweightStudyCard(
         palette = palette,
         modifier = Modifier
             .fillMaxWidth()

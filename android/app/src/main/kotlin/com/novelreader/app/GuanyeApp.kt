@@ -39,6 +39,7 @@ import com.novelreader.app.core.providers.SilentFailoverTracker
 import com.novelreader.app.core.providers.SourceCircuitBreakerStore
 import com.novelreader.app.core.providers.SpoilerFreeRecallService
 import com.novelreader.app.core.providers.WiFiTransferServer
+import com.novelreader.app.core.reader.tts.SleepTimerMode
 import com.novelreader.app.core.reader.tts.TtsPlaybackController
 import com.novelreader.app.core.sync.AndroidKeystoreCredentialStore
 import com.novelreader.app.core.sync.BackgroundBackupCoordinator
@@ -73,13 +74,16 @@ import com.novelreader.app.system.AppLockController
 import com.novelreader.app.system.GuanyeLiveNotificationManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
@@ -369,6 +373,25 @@ class GuanyeApp : Application() {
                 .map { it.ambientMixer }
                 .distinctUntilChanged()
                 .collect { mixerState -> ambientSoundEngine.update(mixerState) }
+        }
+        appScope.launch {
+            var tickerJob: Job? = null
+            ttsPlaybackController.state
+                .map { it.sleepTimer.mode is SleepTimerMode.Countdown }
+                .distinctUntilChanged()
+                .collect { countdownActive ->
+                    tickerJob?.cancel()
+                    tickerJob = if (countdownActive) {
+                        appScope.launch(Dispatchers.Default) {
+                            while (isActive && ttsPlaybackController.state.value.sleepTimer.mode is SleepTimerMode.Countdown) {
+                                delay(1_000L)
+                                ttsPlaybackController.tickSleepTimerSeconds(1)
+                            }
+                        }
+                    } else {
+                        null
+                    }
+                }
         }
         ttsSettingsStateHolder = TtsSettingsStateHolder()
         translationOcrStateHolder = TranslationAndOcrStateHolder()

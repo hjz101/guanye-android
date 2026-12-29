@@ -393,8 +393,10 @@ fun DiscoverScreen(
                                         )
                                     }
                                     exploreHasMore -> {
-                                        LaunchedEffect(state.exploreBooks.size, activeSrc.id, activeCat.url) {
-                                            onLoadNextExplorePage(activeSrc, activeCat)
+                                        if (state.exploreBooks.size >= 6) {
+                                            LaunchedEffect(state.exploreBooks.size, activeSrc.id, activeCat.url) {
+                                                onLoadNextExplorePage(activeSrc, activeCat)
+                                            }
                                         }
                                         LiquidGlassCapsuleButton(
                                             onClick = { onLoadNextExplorePage(activeSrc, activeCat) },
@@ -957,7 +959,7 @@ private fun LocalLibrarySearchBody(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(displayedHits, key = { it.id }) { hit ->
-                        GroupedStudyCard(
+                        LightweightStudyCard(
                             palette = palette,
                             modifier = Modifier
                                 .fillMaxWidth()

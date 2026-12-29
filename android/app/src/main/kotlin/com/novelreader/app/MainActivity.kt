@@ -209,6 +209,7 @@ import com.novelreader.app.feature.settings.TtsEngineOption
 import com.novelreader.app.widget.DailyQuoteGlanceWidget
 import com.novelreader.app.widget.RecentReadingGlanceWidget
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.map
@@ -750,7 +751,24 @@ private fun GuanyeMainContent(
     var isLoadingExplore by remember { mutableStateOf(false) }
     var isLoadingMoreExplore by remember { mutableStateOf(false) }
     var exploreError by remember { mutableStateOf<String?>(null) }
+    var exploreLoadJob by remember { mutableStateOf<Job?>(null) }
+    var exploreLoadGeneration by remember { mutableIntStateOf(0) }
     var audioExcerptVersion by remember { mutableIntStateOf(0) }
+    var activeExcerptPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+
+    fun stopActiveExcerptPlayer() {
+        activeExcerptPlayer?.let { mp ->
+            runCatching {
+                if (mp.isPlaying) mp.stop()
+                mp.release()
+            }
+        }
+        activeExcerptPlayer = null
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { stopActiveExcerptPlayer() }
+    }
     var bookDetailSession by remember { mutableStateOf<ActiveBookDetailSession?>(null) }
     var mediaSession by remember { mutableStateOf<ActiveMediaSession?>(null) }
     var transitioningBook by remember { mutableStateOf<BookEntity?>(null) }
@@ -1014,6 +1032,7 @@ private fun GuanyeMainContent(
     }
 
     fun closeMediaSession(animate: Boolean = true) {
+        stopActiveExcerptPlayer()
         val currentBook = when (val s = mediaSession) {
             is ActiveMediaSession.TextReader -> s.book
             is ActiveMediaSession.MangaReader -> s.book
@@ -1848,7 +1867,10 @@ private fun GuanyeMainContent(
                                     selectTab(RootTab.SEARCH)
                                 },
                                 onSelectExploreCategory = { source, category ->
-                                    scope.launch {
+                                    exploreLoadJob?.cancel()
+                                    val gen = exploreLoadGeneration + 1
+                                    exploreLoadGeneration = gen
+                                    exploreLoadJob = scope.launch {
                                         isLoadingExplore = true
                                         isLoadingMoreExplore = false
                                         exploreError = null
@@ -1859,11 +1881,13 @@ private fun GuanyeMainContent(
                                                 ?: throw IllegalStateException("书源不可用")
                                             app.createLegadoProvider(decoded).explore(category.url, page = 1)
                                         }.onSuccess { results ->
+                                            if (exploreLoadGeneration != gen) return@onSuccess
                                             val deduped = DiscoverExploreHelper.mergeUniqueBooks(emptyList(), results)
                                             exploreBooks = deduped.merged
                                             exploreHasMore = deduped.merged.isNotEmpty()
                                             isLoadingExplore = false
                                         }.onFailure { err ->
+                                            if (exploreLoadGeneration != gen) return@onFailure
                                             exploreError = err.message ?: "发现页加载失败"
                                             exploreHasMore = false
                                             isLoadingExplore = false
@@ -1872,14 +1896,16 @@ private fun GuanyeMainContent(
                                 },
                                 onLoadNextExplorePage = { source, category ->
                                     if (!isLoadingExplore && !isLoadingMoreExplore && exploreHasMore) {
+                                        val gen = exploreLoadGeneration
                                         val nextPage = explorePage + 1
-                                        scope.launch {
+                                        exploreLoadJob = scope.launch {
                                             isLoadingMoreExplore = true
                                             runCatching {
                                                 val decoded = decodedSourcesByUrl[source.id]
                                                     ?: throw IllegalStateException("书源不可用")
                                                 app.createLegadoProvider(decoded).explore(category.url, page = nextPage)
                                             }.onSuccess { fetched ->
+                                                if (exploreLoadGeneration != gen) return@onSuccess
                                                 val merged = DiscoverExploreHelper.mergeUniqueBooks(exploreBooks, fetched)
                                                 if (merged.addedCount > 0) {
                                                     exploreBooks = merged.merged
@@ -1890,6 +1916,7 @@ private fun GuanyeMainContent(
                                                 }
                                                 isLoadingMoreExplore = false
                                             }.onFailure {
+                                                if (exploreLoadGeneration != gen) return@onFailure
                                                 exploreHasMore = false
                                                 isLoadingMoreExplore = false
                                             }
@@ -2409,6 +2436,8 @@ private fun GuanyeMainContent(
                                             customHttp = existing.customHttp.copy(
                                                 urlTemplate = cfg.customHttpEndpoint
                                             ),
+                                            openAiApiKey = app.aiCompanionSettingsStateHolder.uiState.value.apiKey
+                                                .ifBlank { app.translationOcrStateHolder.uiState.value.apiKey },
                                             dualVoiceEnabled = cfg.multiVoiceDialogueEnabled
                                         )
                                     }
@@ -2719,7 +2748,7 @@ private fun GuanyeMainContent(
                                             val trimmed = localSearchHolder.startSearch(query) ?: return@SearchOverlayScreen
                                             scope.launch {
                                                 runCatching {
-                                                    val likePattern = "%$trimmed%"
+                                                    val likePattern = "%${escapeSqlLike(trimmed)}%"
                                                     val service = LocalLibrarySearchService()
                                                     withContext(Dispatchers.IO) {
                                                         val aggregated = mutableListOf<com.novelreader.app.core.providers.LocalLibrarySearchHit>()
@@ -2926,14 +2955,28 @@ private fun GuanyeMainContent(
                             },
                             onPlayAudioExcerpt = { noteId ->
                                 val file = app.audioExcerptClipStore.clipFile(noteId) ?: return@AudiobookPlayerScreen
+                                stopActiveExcerptPlayer()
                                 runCatching {
-                                    MediaPlayer().apply {
-                                        setDataSource(file.absolutePath)
-                                        setOnCompletionListener { mp -> mp.release() }
-                                        setOnErrorListener { mp, _, _ -> mp.release(); true }
-                                        prepare()
-                                        start()
+                                    val mp = MediaPlayer()
+                                    activeExcerptPlayer = mp
+                                    mp.setDataSource(file.absolutePath)
+                                    mp.setOnPreparedListener { prepared ->
+                                        if (activeExcerptPlayer === prepared) {
+                                            prepared.start()
+                                        } else {
+                                            runCatching { prepared.release() }
+                                        }
                                     }
+                                    mp.setOnCompletionListener { done ->
+                                        if (activeExcerptPlayer === done) activeExcerptPlayer = null
+                                        runCatching { done.release() }
+                                    }
+                                    mp.setOnErrorListener { errMp, _, _ ->
+                                        if (activeExcerptPlayer === errMp) activeExcerptPlayer = null
+                                        runCatching { errMp.release() }
+                                        true
+                                    }
+                                    mp.prepareAsync()
                                 }
                             },
                             onDeleteAudioExcerpt = { noteId ->
@@ -3572,6 +3615,11 @@ private fun TabRootPage(
         }
     }
 }
+
+internal fun escapeSqlLike(raw: String): String = raw
+    .replace("\\", "\\\\")
+    .replace("%", "\\%")
+    .replace("_", "\\_")
 
 private fun buildSilentMarkerWavBytes(durationMs: Int = 500, sampleRate: Int = 8_000): ByteArray {
     val numSamples = (sampleRate * durationMs) / 1000

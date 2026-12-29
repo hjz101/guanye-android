@@ -44,6 +44,7 @@ import com.novelreader.app.core.uiglass.CapsuleShape
 import com.novelreader.app.core.uiglass.DockVisibilityStore
 import com.novelreader.app.core.uiglass.GroupedStudyCanvas
 import com.novelreader.app.core.uiglass.GroupedStudyCard
+import com.novelreader.app.core.uiglass.LightweightStudyCard
 import com.novelreader.app.core.uiglass.HideMainDockEffect
 import com.novelreader.app.core.uiglass.LiquidGlassIconOrb
 import com.novelreader.app.core.uiglass.LocalDockVisibilityStore
@@ -212,7 +213,7 @@ fun DiagnosticLogsScreen(
                 }
             } else {
                 items(state.filteredEntries, key = { it.id }) { entry ->
-                    GroupedStudyCard(palette = palette, modifier = Modifier.fillMaxWidth()) {
+                    LightweightStudyCard(palette = palette, modifier = Modifier.fillMaxWidth()) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()

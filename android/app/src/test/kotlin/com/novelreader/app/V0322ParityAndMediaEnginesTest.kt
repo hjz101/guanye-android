@@ -9,8 +9,14 @@ import com.novelreader.app.core.reader.media.MangaJmUnscrambler
 import com.novelreader.app.core.reader.tts.AmbientMixerState
 import com.novelreader.app.core.reader.tts.AmbientSoundTrackKind
 import com.novelreader.app.core.reader.tts.AmbientTrackState
+import com.novelreader.app.core.reader.tts.TtsEngineConfig
+import com.novelreader.app.core.reader.tts.TtsEngineKind
+import com.novelreader.app.core.reader.tts.TtsPlaybackController
+import com.novelreader.app.core.reader.tts.TtsPlaybackStatus
 import com.novelreader.app.core.uiglass.RootTab
 import com.novelreader.app.feature.discover.DiscoverExploreHelper
+import com.novelreader.app.system.AndroidAmbientSoundEngine
+import com.novelreader.app.system.AndroidTtsSpeechDriver
 import com.novelreader.app.system.EdgeTtsWebSocketSynthesizer
 import com.novelreader.app.system.ProceduralAmbientMixerDsp
 import org.junit.Assert.assertEquals
@@ -140,5 +146,34 @@ class V0322ParityAndMediaEnginesTest {
         assertEquals(Color.YELLOW, restored.getPixel(0, 35))
         scrambled.recycle()
         restored.recycle()
+    }
+
+    @Test
+    fun `OpenAI speech request injects Bearer key, LIKE escapes wildcards, and sleep timer pauses at zero`() {
+        val req = AndroidTtsSpeechDriver.buildOpenAiSpeechRequest(
+            text = "你好观页",
+            rate = 1.2f,
+            config = TtsEngineConfig(
+                activeEngine = TtsEngineKind.OPENAI_COMPAT,
+                openAiBaseUrl = "https://tts.example/v1",
+                openAiApiKey = "sk-test-123"
+            )
+        )
+        assertEquals("Bearer sk-test-123", req.header("Authorization"))
+        assertEquals("https://tts.example/v1/audio/speech", req.url.toString())
+
+        assertEquals("100\\%\\_a\\\\b", escapeSqlLike("100%_a\\b"))
+
+        val controller = TtsPlaybackController()
+        controller.loadChapter("b1", "测试书", 0, "第一章", "第一段正文", autoPlay = true)
+        controller.setSleepTimerMinutes(1)
+        assertEquals(TtsPlaybackStatus.PLAYING, controller.state.value.status)
+        controller.tickSleepTimerSeconds(60)
+        assertEquals(TtsPlaybackStatus.PAUSED, controller.state.value.status)
+
+        val engine = AndroidAmbientSoundEngine()
+        val s0 = engine.currentSessionId
+        engine.stop()
+        assertTrue(engine.currentSessionId > s0)
     }
 }

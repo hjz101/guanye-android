@@ -61,6 +61,7 @@ import com.novelreader.app.core.uiglass.CapsuleShape
 import com.novelreader.app.core.uiglass.DockVisibilityStore
 import com.novelreader.app.core.uiglass.GroupedStudyCanvas
 import com.novelreader.app.core.uiglass.GroupedStudyCard
+import com.novelreader.app.core.uiglass.LightweightStudyCard
 import com.novelreader.app.core.uiglass.HideMainDockEffect
 import com.novelreader.app.core.uiglass.LiquidGlassCapsuleButton
 import com.novelreader.app.core.uiglass.LiquidGlassIconOrb
@@ -1048,7 +1049,7 @@ private fun PlotMindMapOverlay(
                     contentPadding = PaddingValues(bottom = 24.dp)
                 ) {
                     items(nodes, key = { it.id }) { node ->
-                        GroupedStudyCard(palette = palette, modifier = Modifier.fillMaxWidth()) {
+                        LightweightStudyCard(palette = palette, modifier = Modifier.fillMaxWidth()) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1220,7 +1221,7 @@ private fun GlobalKnowledgeBrainOverlay(
                     contentPadding = PaddingValues(bottom = 24.dp)
                 ) {
                     items(hits, key = { it.id }) { hit ->
-                        GroupedStudyCard(
+                        LightweightStudyCard(
                             palette = palette,
                             modifier = Modifier
                                 .fillMaxWidth()

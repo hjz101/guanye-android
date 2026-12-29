@@ -5,7 +5,7 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import com.novelreader.app.core.reader.tts.AmbientMixerState
 import com.novelreader.app.core.reader.tts.AmbientSoundTrackKind
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.PI
 import kotlin.math.sin
@@ -13,16 +13,19 @@ import kotlin.math.sin
 /**
  * Pure procedural Android [AudioTrack] synthesizer for the 5 ambient soundscape layers
  * (Night Rain, Fireplace, Library, Ocean Wave, Breeze Leaves) — zero audio asset bloat, zero GMS.
- * Spawns a single daemon synthesis thread only while at least one track is enabled and tears down
- * immediately when all tracks are muted.
+ * Uses a monotonic session ID so rapid toggle on/off/on can never let an exiting thread clobber
+ * or silence a newly started session.
  */
 class AndroidAmbientSoundEngine {
 
     private val latestState = AtomicReference(AmbientMixerState())
-    private val running = AtomicBoolean(false)
+    private val activeSessionId = AtomicLong(0L)
+    private val lifecycleLock = Any()
 
     @Volatile
     private var renderThread: Thread? = null
+
+    val currentSessionId: Long get() = activeSessionId.get()
 
     fun update(state: AmbientMixerState) {
         latestState.set(state)
@@ -34,21 +37,27 @@ class AndroidAmbientSoundEngine {
     }
 
     fun stop() {
-        running.set(false)
-        renderThread?.interrupt()
-        renderThread = null
+        synchronized(lifecycleLock) {
+            activeSessionId.incrementAndGet()
+            renderThread?.interrupt()
+            renderThread = null
+        }
     }
 
     private fun ensureRunning() {
-        if (!running.compareAndSet(false, true)) return
-        val thread = Thread({ runSynthesisLoop() }, "Guanye-AmbientAudio").apply {
-            isDaemon = true
-            start()
+        synchronized(lifecycleLock) {
+            val existing = renderThread
+            if (existing != null && existing.isAlive) return
+            val mySession = activeSessionId.incrementAndGet()
+            val thread = Thread({ runSynthesisLoop(mySession) }, "Guanye-AmbientAudio-$mySession").apply {
+                isDaemon = true
+                start()
+            }
+            renderThread = thread
         }
-        renderThread = thread
     }
 
-    private fun runSynthesisLoop() {
+    private fun runSynthesisLoop(mySession: Long) {
         val minBuf = AudioTrack.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_OUT_MONO,
@@ -73,17 +82,14 @@ class AndroidAmbientSoundEngine {
                 .setBufferSizeInBytes(minBuf * 2)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
-        }.getOrNull() ?: run {
-            running.set(false)
-            return
-        }
+        }.getOrNull() ?: return
 
         val synth = ProceduralAmbientMixerDsp()
         val buffer = ShortArray(FRAME_SAMPLES)
 
         try {
             track.play()
-            while (running.get() && !Thread.currentThread().isInterrupted) {
+            while (activeSessionId.get() == mySession && !Thread.currentThread().isInterrupted) {
                 val state = latestState.get()
                 if (state.activeTrackCount <= 0) break
                 synth.fillPcm16(buffer, state)
@@ -96,7 +102,6 @@ class AndroidAmbientSoundEngine {
             runCatching { track.pause() }
             runCatching { track.flush() }
             runCatching { track.release() }
-            running.set(false)
         }
     }
 

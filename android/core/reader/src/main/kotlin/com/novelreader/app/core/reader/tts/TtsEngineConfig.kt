@@ -60,6 +60,7 @@ data class TtsEngineConfig(
     val activeEngine: TtsEngineKind = TtsEngineKind.SYSTEM,
     val edgeVoiceId: String = "zh-CN-XiaoxiaoNeural",
     val openAiBaseUrl: String = "",
+    val openAiApiKey: String = "",
     val openAiModel: String = "tts-1",
     val openAiVoice: String = "alloy",
     val openAiResponseFormat: String = "mp3",
