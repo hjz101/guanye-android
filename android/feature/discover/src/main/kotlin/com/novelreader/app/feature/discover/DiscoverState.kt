@@ -24,7 +24,10 @@ data class DiscoverUiState(
     val selectedExploreSourceId: String? = null,
     val selectedExploreCategoryUrl: String? = null,
     val exploreBooks: List<SearchBookResult> = emptyList(),
+    val explorePage: Int = 1,
+    val exploreHasMore: Boolean = true,
     val isLoadingExplore: Boolean = false,
+    val isLoadingMoreExplore: Boolean = false,
     val exploreError: String? = null
 ) {
     val enabledSources: List<DiscoverSourceSummary>
@@ -168,12 +171,35 @@ class DiscoverStateHolder(
         _uiState.update { it.copy(isLoadingExplore = loading, exploreError = null) }
     }
 
-    fun setExploreBooks(books: List<SearchBookResult>, error: String? = null) {
+    fun setExploreBooks(
+        books: List<SearchBookResult>,
+        error: String? = null,
+        page: Int = 1,
+        hasMore: Boolean = books.isNotEmpty()
+    ) {
+        val (deduped, _) = DiscoverExploreHelper.mergeUniqueBooks(emptyList(), books)
         _uiState.update {
             it.copy(
-                exploreBooks = books,
+                exploreBooks = deduped,
+                explorePage = page,
+                exploreHasMore = hasMore && deduped.isNotEmpty(),
                 isLoadingExplore = false,
+                isLoadingMoreExplore = false,
                 exploreError = error
+            )
+        }
+    }
+
+    fun appendExploreBooks(incoming: List<SearchBookResult>, nextPage: Int) {
+        _uiState.update { state ->
+            val (merged, addedCount) = DiscoverExploreHelper.mergeUniqueBooks(state.exploreBooks, incoming)
+            state.copy(
+                exploreBooks = merged,
+                explorePage = if (addedCount > 0) nextPage else state.explorePage,
+                exploreHasMore = addedCount > 0,
+                isLoadingExplore = false,
+                isLoadingMoreExplore = false,
+                exploreError = null
             )
         }
     }
@@ -203,6 +229,66 @@ class DiscoverStateHolder(
 
     companion object {
         const val MAX_RECENT_QUERIES = 12
+    }
+}
+
+/**
+ * Pure Discover pagination & category filtering helpers matching iOS v0.3.22 `DiscoverView+LoadingEngine.swift` (`20ea6ce`):
+ * - Deduplicates paginated explore feeds by `SearchBookResult.id` while reporting `addedCount` to avoid stall loops.
+ * - Preserves real personal-bookshelf endpoints (e.g. `番茄个人中心 -> /bookshelf` or `}}/`) while filtering pure JS/login actions.
+ */
+object DiscoverExploreHelper {
+
+    data class MergeResult(
+        val merged: List<SearchBookResult>,
+        val addedCount: Int
+    )
+
+    fun mergeUniqueBooks(
+        existing: List<SearchBookResult>,
+        incoming: List<SearchBookResult>
+    ): MergeResult {
+        val seen = existing.mapTo(HashSet(existing.size + incoming.size)) { it.id }
+        val merged = ArrayList<SearchBookResult>(existing.size + incoming.size)
+        merged.addAll(existing)
+        var added = 0
+        for (item in incoming) {
+            if (seen.add(item.id)) {
+                merged.add(item)
+                added += 1
+            }
+        }
+        return MergeResult(merged = merged, addedCount = added)
+    }
+
+    fun isPureJsActionUrl(rawUrl: String): Boolean {
+        val trimmed = rawUrl.trim().lowercase()
+        return trimmed.startsWith("@js:") ||
+            trimmed.startsWith("<js>") ||
+            trimmed.startsWith("javascript:")
+    }
+
+    fun isSettingsActionCategory(category: ExploreCategory): Boolean {
+        val u = category.url.trim()
+        val t = category.title.trim()
+        if (u.contains("setVariable") ||
+            u.contains("putVariable") ||
+            u.contains("refreshExplore") ||
+            u.contains("startBrowser") ||
+            u.contains("longToast")
+        ) {
+            return true
+        }
+        val lowerUrl = u.lowercase()
+        val isBookListEndpoint = u.isNotEmpty() && !isPureJsActionUrl(u) && (
+            lowerUrl.startsWith("http://") ||
+                lowerUrl.startsWith("https://") ||
+                u.contains("}}/")
+            )
+        if (t.contains("个人中心")) {
+            return !isBookListEndpoint
+        }
+        return t.startsWith("登录") || t.startsWith("登陆")
     }
 }
 

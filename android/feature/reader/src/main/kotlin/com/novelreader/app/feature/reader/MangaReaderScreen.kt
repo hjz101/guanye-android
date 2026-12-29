@@ -59,7 +59,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.graphics.Bitmap
+import androidx.compose.ui.platform.LocalContext
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.request.transformations
+import coil3.size.Size
+import coil3.transform.Transformation
 import com.novelreader.app.core.reader.media.MangaBubbleOverlay
 import com.novelreader.app.core.reader.media.MangaJmUnscrambler
 import com.novelreader.app.core.reader.media.MangaMotionDramaEngine
@@ -179,6 +186,7 @@ fun MangaReaderScreen(
                         model = model,
                         overlays = bubbleOverlaysByPage[index].orEmpty(),
                         activePanel = null,
+                        jmUnscrambleEnabled = jmUnscrambleEnabled,
                         palette = palette,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -209,6 +217,7 @@ fun MangaReaderScreen(
                             model = pageModels.getOrNull(firstIdx),
                             overlays = bubbleOverlaysByPage[firstIdx].orEmpty(),
                             activePanel = null,
+                            jmUnscrambleEnabled = jmUnscrambleEnabled,
                             palette = palette,
                             modifier = Modifier.weight(1f).fillMaxSize()
                         )
@@ -217,6 +226,7 @@ fun MangaReaderScreen(
                                 model = pageModels[secondIdx],
                                 overlays = bubbleOverlaysByPage[secondIdx].orEmpty(),
                                 activePanel = null,
+                                jmUnscrambleEnabled = jmUnscrambleEnabled,
                                 palette = palette,
                                 modifier = Modifier.weight(1f).fillMaxSize()
                             )
@@ -234,6 +244,7 @@ fun MangaReaderScreen(
                         model = pageModels[page],
                         overlays = bubbleOverlaysByPage[page].orEmpty(),
                         activePanel = activePanel,
+                        jmUnscrambleEnabled = jmUnscrambleEnabled,
                         palette = palette,
                         modifier = Modifier
                             .fillMaxSize()
@@ -505,21 +516,50 @@ private fun MangaHudSingleLineChip(
     }
 }
 
+private class JmStripUnscrambleTransformation(
+    private val stripCount: Int
+) : Transformation() {
+    override val cacheKey: String = "jm_unscramble_$stripCount"
+
+    override suspend fun transform(input: Bitmap, size: Size): Bitmap =
+        MangaJmUnscrambler.unscrambleBitmap(input, stripCount)
+}
+
 @Composable
 private fun MangaPageImageWithOverlays(
     model: Any?,
     overlays: List<MangaBubbleOverlay>,
     activePanel: NormalizedPanelRect?,
+    jmUnscrambleEnabled: Boolean,
     palette: AppSkinPalette,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val resolvedModel = remember(model, jmUnscrambleEnabled, context) {
+        val url = model as? String
+        val slices = if (jmUnscrambleEnabled && url != null) {
+            MangaJmUnscrambler.computeSliceCount(url)
+        } else {
+            null
+        }
+        if (slices != null && slices > 1) {
+            ImageRequest.Builder(context)
+                .data(url)
+                .allowHardware(false)
+                .transformations(JmStripUnscrambleTransformation(slices))
+                .build()
+        } else {
+            model
+        }
+    }
+
     BoxWithConstraints(modifier = modifier) {
         val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
 
-        if (model != null) {
+        if (resolvedModel != null) {
             AsyncImage(
-                model = model,
+                model = resolvedModel,
                 contentDescription = "漫画页面",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize()

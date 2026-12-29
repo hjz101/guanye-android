@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -16,6 +17,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -52,6 +55,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
@@ -163,6 +167,7 @@ import com.novelreader.app.feature.discover.ButlerCatchupBriefUi
 import com.novelreader.app.feature.discover.CommunityBooklistBookUi
 import com.novelreader.app.feature.discover.CommunityBooklistUi
 import com.novelreader.app.feature.discover.DailyMemoryEchoUi
+import com.novelreader.app.feature.discover.DiscoverExploreHelper
 import com.novelreader.app.feature.discover.DiscoverScreen
 import com.novelreader.app.feature.discover.DiscoverSourceSummary
 import com.novelreader.app.feature.discover.GlobalKnowledgeBrainHitUi
@@ -177,6 +182,7 @@ import com.novelreader.app.feature.journal.JournalStatsCalculator
 import com.novelreader.app.feature.journal.VocabularyItemUi
 import com.novelreader.app.feature.reader.AiCompanionStreamDelta
 import com.novelreader.app.feature.reader.AlternateSourceOption
+import com.novelreader.app.feature.reader.AudioExcerptClipUi
 import com.novelreader.app.feature.reader.AudiobookPlayerScreen
 import com.novelreader.app.feature.reader.BilingualPair
 import com.novelreader.app.feature.reader.MangaReaderScreen
@@ -709,13 +715,20 @@ private fun GuanyeMainContent(
     val activeDockTab = if (selectedTab == RootTab.SEARCH) lastPrimaryTab else selectedTab
     val dockVisibility = remember { DockVisibilityStore() }
 
+    var tabArrivalTokens by remember { mutableStateOf<Map<RootTab, Int>>(emptyMap()) }
+    var tabArrivalDirections by remember { mutableStateOf<Map<RootTab, Float>>(emptyMap()) }
+
     fun selectTab(tab: RootTab) {
+        if (tab == selectedTab) return
+        val dir = RootTab.transitionDirection(from = selectedTab, to = tab)
         if (tab != RootTab.SEARCH) {
             lastPrimaryTab = tab
         } else {
             searchFocusToken += 1
         }
         visitedTabs = visitedTabs + tab
+        tabArrivalDirections = tabArrivalDirections + (tab to dir)
+        tabArrivalTokens = tabArrivalTokens + (tab to ((tabArrivalTokens[tab] ?: 0) + 1))
         selectedTab = tab
         dockVisibility.resetScroll()
     }
@@ -732,8 +745,12 @@ private fun GuanyeMainContent(
         Triple(todayMinutes, streak, last7)
     }
     var exploreBooks by remember { mutableStateOf<List<SearchBookResult>>(emptyList()) }
+    var explorePage by remember { mutableIntStateOf(1) }
+    var exploreHasMore by remember { mutableStateOf(false) }
     var isLoadingExplore by remember { mutableStateOf(false) }
+    var isLoadingMoreExplore by remember { mutableStateOf(false) }
     var exploreError by remember { mutableStateOf<String?>(null) }
+    var audioExcerptVersion by remember { mutableIntStateOf(0) }
     var bookDetailSession by remember { mutableStateOf<ActiveBookDetailSession?>(null) }
     var mediaSession by remember { mutableStateOf<ActiveMediaSession?>(null) }
     var transitioningBook by remember { mutableStateOf<BookEntity?>(null) }
@@ -1568,11 +1585,13 @@ private fun GuanyeMainContent(
                     dockVisibility = dockVisibility,
                     palette = palette
                 ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
+                    GroupedStudyCanvas(palette = palette, modifier = Modifier.fillMaxSize()) {
                         TabRootPage(
                             tab = RootTab.BOOKSHELF,
                             active = selectedTab == RootTab.BOOKSHELF,
-                            visitedTabs = visitedTabs
+                            visitedTabs = visitedTabs,
+                            arrivalToken = tabArrivalTokens[RootTab.BOOKSHELF] ?: 0,
+                            arrivalDirection = tabArrivalDirections[RootTab.BOOKSHELF] ?: 0f
                         ) {
                             BookshelfScreen(
                                 books = books,
@@ -1813,12 +1832,16 @@ private fun GuanyeMainContent(
                         TabRootPage(
                             tab = RootTab.DISCOVER,
                             active = selectedTab == RootTab.DISCOVER,
-                            visitedTabs = visitedTabs
+                            visitedTabs = visitedTabs,
+                            arrivalToken = tabArrivalTokens[RootTab.DISCOVER] ?: 0,
+                            arrivalDirection = tabArrivalDirections[RootTab.DISCOVER] ?: 0f
                         ) {
                             DiscoverScreen(
                                 sources = discoverSources,
                                 exploreBooks = exploreBooks,
                                 isLoadingExplore = isLoadingExplore,
+                                isLoadingMoreExplore = isLoadingMoreExplore,
+                                exploreHasMore = exploreHasMore,
                                 exploreError = exploreError,
                                 onOpenSearchOverlay = {
                                     searchInitialMode = SearchOverlayMode.ONLINE_AGGREGATE
@@ -1827,17 +1850,49 @@ private fun GuanyeMainContent(
                                 onSelectExploreCategory = { source, category ->
                                     scope.launch {
                                         isLoadingExplore = true
+                                        isLoadingMoreExplore = false
                                         exploreError = null
+                                        explorePage = 1
+                                        exploreHasMore = true
                                         runCatching {
                                             val decoded = decodedSourcesByUrl[source.id]
                                                 ?: throw IllegalStateException("书源不可用")
-                                            app.createLegadoProvider(decoded).explore(category.url)
+                                            app.createLegadoProvider(decoded).explore(category.url, page = 1)
                                         }.onSuccess { results ->
-                                            exploreBooks = results
+                                            val deduped = DiscoverExploreHelper.mergeUniqueBooks(emptyList(), results)
+                                            exploreBooks = deduped.merged
+                                            exploreHasMore = deduped.merged.isNotEmpty()
                                             isLoadingExplore = false
                                         }.onFailure { err ->
                                             exploreError = err.message ?: "发现页加载失败"
+                                            exploreHasMore = false
                                             isLoadingExplore = false
+                                        }
+                                    }
+                                },
+                                onLoadNextExplorePage = { source, category ->
+                                    if (!isLoadingExplore && !isLoadingMoreExplore && exploreHasMore) {
+                                        val nextPage = explorePage + 1
+                                        scope.launch {
+                                            isLoadingMoreExplore = true
+                                            runCatching {
+                                                val decoded = decodedSourcesByUrl[source.id]
+                                                    ?: throw IllegalStateException("书源不可用")
+                                                app.createLegadoProvider(decoded).explore(category.url, page = nextPage)
+                                            }.onSuccess { fetched ->
+                                                val merged = DiscoverExploreHelper.mergeUniqueBooks(exploreBooks, fetched)
+                                                if (merged.addedCount > 0) {
+                                                    exploreBooks = merged.merged
+                                                    explorePage = nextPage
+                                                    exploreHasMore = true
+                                                } else {
+                                                    exploreHasMore = false
+                                                }
+                                                isLoadingMoreExplore = false
+                                            }.onFailure {
+                                                exploreHasMore = false
+                                                isLoadingMoreExplore = false
+                                            }
                                         }
                                     }
                                 },
@@ -1947,7 +2002,9 @@ private fun GuanyeMainContent(
                         TabRootPage(
                             tab = RootTab.AI_COMPANION,
                             active = selectedTab == RootTab.AI_COMPANION,
-                            visitedTabs = visitedTabs
+                            visitedTabs = visitedTabs,
+                            arrivalToken = tabArrivalTokens[RootTab.AI_COMPANION] ?: 0,
+                            arrivalDirection = tabArrivalDirections[RootTab.AI_COMPANION] ?: 0f
                         ) {
                             val weeklyMinutes = remember(journalMiniStats) { journalMiniStats.third.sum() }
                             val weeklyActiveDays = remember(journalMiniStats) { journalMiniStats.third.count { it > 0 } }
@@ -2060,7 +2117,9 @@ private fun GuanyeMainContent(
                         TabRootPage(
                             tab = RootTab.JOURNAL,
                             active = selectedTab == RootTab.JOURNAL,
-                            visitedTabs = visitedTabs
+                            visitedTabs = visitedTabs,
+                            arrivalToken = tabArrivalTokens[RootTab.JOURNAL] ?: 0,
+                            arrivalDirection = tabArrivalDirections[RootTab.JOURNAL] ?: 0f
                         ) {
                             JournalScreen(
                                 sessions = readingSessions,
@@ -2168,7 +2227,9 @@ private fun GuanyeMainContent(
                         TabRootPage(
                             tab = RootTab.SETTINGS,
                             active = selectedTab == RootTab.SETTINGS,
-                            visitedTabs = visitedTabs
+                            visitedTabs = visitedTabs,
+                            arrivalToken = tabArrivalTokens[RootTab.SETTINGS] ?: 0,
+                            arrivalDirection = tabArrivalDirections[RootTab.SETTINGS] ?: 0f
                         ) {
                             SettingsScreen(
                                 themeState = themeState,
@@ -2800,6 +2861,17 @@ private fun GuanyeMainContent(
 
                     is ActiveMediaSession.AudiobookPlayer -> {
                         BackHandler(onBack = ::closeMediaSession)
+                        val bookExcerptClips = remember(session.book.id, audioExcerptVersion) {
+                            app.audioExcerptClipStore.listForBook(session.book.id).map { clip ->
+                                AudioExcerptClipUi(
+                                    noteId = clip.noteId,
+                                    chapterTitle = clip.chapterTitle.ifBlank { "第 ${clip.chapterIndex + 1} 章" },
+                                    excerptText = clip.excerptText,
+                                    durationLabel = clip.formattedDuration,
+                                    voiceLabel = clip.voiceLabel.ifBlank { "观页听书" }
+                                )
+                            }
+                        }
                         AudiobookPlayerScreen(
                             controller = app.ttsPlaybackController,
                             chapters = session.chapters,
@@ -2814,7 +2886,62 @@ private fun GuanyeMainContent(
                                     autoPlay = true
                                 )
                             },
-                            onBack = ::closeMediaSession
+                            onBack = ::closeMediaSession,
+                            excerptClips = bookExcerptClips,
+                            onCaptureAudioExcerpt = {
+                                val ttsState = app.ttsPlaybackController.state.value
+                                val noteId = UUID.randomUUID().toString()
+                                val excerptText = ttsState.currentParagraphText.ifBlank { ttsState.chapterTitle }
+                                scope.launch(Dispatchers.IO) {
+                                    val audioBytes = app.ttsSpeechDriver.lastSynthesizedAudioBytes
+                                        ?.takeIf { it.isNotEmpty() }
+                                        ?: buildSilentMarkerWavBytes()
+                                    runCatching {
+                                        app.audioExcerptClipStore.saveClip(
+                                            audioBytes = audioBytes,
+                                            noteId = noteId,
+                                            voiceLabel = ttsState.engineConfig.activeEngine.displayName,
+                                            bookId = session.book.id,
+                                            bookTitle = session.book.title,
+                                            chapterIndex = ttsState.chapterIndex,
+                                            chapterTitle = ttsState.chapterTitle,
+                                            excerptText = excerptText
+                                        )
+                                        app.database.bookmarkDao().upsertNote(
+                                            com.novelreader.app.core.model.ReaderNoteEntity(
+                                                id = noteId,
+                                                bookId = session.book.id,
+                                                bookTitle = session.book.title,
+                                                chapterIndex = ttsState.chapterIndex,
+                                                chapterTitle = ttsState.chapterTitle,
+                                                paragraphIndex = ttsState.currentParagraphIndex,
+                                                paragraphExcerpt = excerptText,
+                                                content = "[语音摘录] $excerptText"
+                                            )
+                                        )
+                                    }.onSuccess {
+                                        withContext(Dispatchers.Main) { audioExcerptVersion += 1 }
+                                    }
+                                }
+                            },
+                            onPlayAudioExcerpt = { noteId ->
+                                val file = app.audioExcerptClipStore.clipFile(noteId) ?: return@AudiobookPlayerScreen
+                                runCatching {
+                                    MediaPlayer().apply {
+                                        setDataSource(file.absolutePath)
+                                        setOnCompletionListener { mp -> mp.release() }
+                                        setOnErrorListener { mp, _, _ -> mp.release(); true }
+                                        prepare()
+                                        start()
+                                    }
+                                }
+                            },
+                            onDeleteAudioExcerpt = { noteId ->
+                                scope.launch(Dispatchers.IO) {
+                                    app.audioExcerptClipStore.deleteClip(noteId)
+                                    withContext(Dispatchers.Main) { audioExcerptVersion += 1 }
+                                }
+                            }
                         )
                     }
 
@@ -3388,19 +3515,31 @@ private fun TabRootPage(
     tab: RootTab,
     active: Boolean,
     visitedTabs: Set<RootTab>,
+    arrivalToken: Int = 0,
+    arrivalDirection: Float = 0f,
     content: @Composable () -> Unit
 ) {
     if (!active && tab !in visitedTabs) return
 
+    val density = LocalDensity.current
+    val glideOffset = remember(tab) { Animatable(0f) }
+    LaunchedEffect(arrivalToken, active) {
+        if (active && arrivalToken > 0 && arrivalDirection != 0f) {
+            val startPx = with(density) { 18.dp.toPx() } * arrivalDirection
+            glideOffset.snapTo(startPx)
+            glideOffset.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing)
+            )
+        } else {
+            glideOffset.snapTo(0f)
+        }
+    }
+
     val pageAlpha by animateFloatAsState(
         targetValue = if (active) 1f else 0f,
-        animationSpec = tween(durationMillis = 160),
+        animationSpec = tween(durationMillis = 150),
         label = "TabRootAlpha_${tab.rawValue}"
-    )
-    val pageScale by animateFloatAsState(
-        targetValue = if (active) 1f else 0.988f,
-        animationSpec = tween(durationMillis = 160),
-        label = "TabRootScale_${tab.rawValue}"
     )
 
     Box(
@@ -3409,8 +3548,7 @@ private fun TabRootPage(
             .zIndex(if (active) 1f else 0f)
             .graphicsLayer {
                 alpha = pageAlpha
-                scaleX = pageScale
-                scaleY = pageScale
+                translationX = glideOffset.value
             }
             .then(
                 if (!active) {
@@ -3433,4 +3571,37 @@ private fun TabRootPage(
             content()
         }
     }
+}
+
+private fun buildSilentMarkerWavBytes(durationMs: Int = 500, sampleRate: Int = 8_000): ByteArray {
+    val numSamples = (sampleRate * durationMs) / 1000
+    val dataSize = numSamples * 2
+    val out = ByteArray(44 + dataSize)
+    fun putAscii(offset: Int, text: String) {
+        text.forEachIndexed { idx, ch -> out[offset + idx] = ch.code.toByte() }
+    }
+    fun putIntLe(offset: Int, v: Int) {
+        out[offset] = (v and 0xFF).toByte()
+        out[offset + 1] = ((v ushr 8) and 0xFF).toByte()
+        out[offset + 2] = ((v ushr 16) and 0xFF).toByte()
+        out[offset + 3] = ((v ushr 24) and 0xFF).toByte()
+    }
+    fun putShortLe(offset: Int, v: Int) {
+        out[offset] = (v and 0xFF).toByte()
+        out[offset + 1] = ((v ushr 8) and 0xFF).toByte()
+    }
+    putAscii(0, "RIFF")
+    putIntLe(4, 36 + dataSize)
+    putAscii(8, "WAVE")
+    putAscii(12, "fmt ")
+    putIntLe(16, 16)
+    putShortLe(20, 1)
+    putShortLe(22, 1)
+    putIntLe(24, sampleRate)
+    putIntLe(28, sampleRate * 2)
+    putShortLe(32, 2)
+    putShortLe(34, 16)
+    putAscii(36, "data")
+    putIntLe(40, dataSize)
+    return out
 }

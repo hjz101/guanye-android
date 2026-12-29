@@ -25,7 +25,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Podcasts
@@ -77,8 +80,17 @@ private enum class AudiobookSheet {
     VOICE_ENGINE,
     CHAPTERS,
     PRONUNCIATION,
-    AI_PODCAST
+    AI_PODCAST,
+    EXCERPTS
 }
+
+data class AudioExcerptClipUi(
+    val noteId: String,
+    val chapterTitle: String,
+    val excerptText: String,
+    val durationLabel: String,
+    val voiceLabel: String
+)
 
 /**
  * Phase 3 Audiobook & TTS Console Screen (100% AppSkinPalette-driven, >= 44x44dp hit targets).
@@ -90,6 +102,10 @@ fun AudiobookPlayerScreen(
     onSelectChapter: (Int) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    excerptClips: List<AudioExcerptClipUi> = emptyList(),
+    onCaptureAudioExcerpt: () -> Unit = {},
+    onPlayAudioExcerpt: (noteId: String) -> Unit = {},
+    onDeleteAudioExcerpt: (noteId: String) -> Unit = {},
     palette: AppSkinPalette = LocalAppSkinPalette.current
 ) {
     HideMainDockEffect(active = true)
@@ -136,6 +152,24 @@ fun AudiobookPlayerScreen(
                         fontSize = 12.sp,
                         maxLines = 1
                     )
+                }
+                LiquidGlassIconOrb(
+                    onClick = {
+                        onCaptureAudioExcerpt()
+                        activeSheet = AudiobookSheet.EXCERPTS
+                    },
+                    palette = palette,
+                    contentDescription = "一键语音摘录"
+                ) {
+                    Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, tint = palette.accent)
+                }
+                LiquidGlassIconOrb(
+                    onClick = { activeSheet = if (activeSheet == AudiobookSheet.EXCERPTS) AudiobookSheet.NONE else AudiobookSheet.EXCERPTS },
+                    palette = palette,
+                    tint = if (activeSheet == AudiobookSheet.EXCERPTS) palette.accent.copy(alpha = 0.2f) else null,
+                    contentDescription = "语音摘录列表"
+                ) {
+                    Icon(Icons.Rounded.LibraryMusic, contentDescription = null, tint = if (activeSheet == AudiobookSheet.EXCERPTS) palette.accent else palette.inkPrimary)
                 }
                 LiquidGlassIconOrb(
                     onClick = { activeSheet = if (activeSheet == AudiobookSheet.CHAPTERS) AudiobookSheet.NONE else AudiobookSheet.CHAPTERS },
@@ -392,6 +426,82 @@ fun AudiobookPlayerScreen(
                         onClose = { activeSheet = AudiobookSheet.NONE },
                         palette = palette
                     )
+                }
+
+                AudiobookSheet.EXCERPTS -> {
+                    GroupedStudyCard(palette = palette, modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "语音摘录（${excerptClips.size} 条）",
+                                    color = palette.inkPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                LiquidGlassCapsuleButton(onClick = onCaptureAudioExcerpt, palette = palette) {
+                                    Text("摘录当前段", color = palette.accent, fontSize = 12.sp)
+                                }
+                            }
+                            if (excerptClips.isEmpty()) {
+                                Text(
+                                    text = "听书时点右上角摘录按钮，可同步保存当前朗读正文与语音片段。",
+                                    color = palette.inkSecondary,
+                                    fontSize = 12.sp
+                                )
+                            } else {
+                                LazyColumn(modifier = Modifier.heightIn(max = 170.dp)) {
+                                    items(excerptClips, key = { it.noteId }) { clip ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .defaultMinSize(minHeight = 48.dp)
+                                                .clickable { onPlayAudioExcerpt(clip.noteId) }
+                                                .padding(vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.PlayArrow, contentDescription = "回放", tint = palette.accent)
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = clip.excerptText.ifBlank { clip.chapterTitle },
+                                                    color = palette.inkPrimary,
+                                                    fontSize = 13.sp,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "${clip.chapterTitle} · ${clip.durationLabel} · ${clip.voiceLabel}",
+                                                    color = palette.inkMuted,
+                                                    fontSize = 11.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                                                    .clickable { onDeleteAudioExcerpt(clip.noteId) },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.DeleteOutline,
+                                                    contentDescription = "删除语音摘录",
+                                                    tint = palette.inkSecondary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 AudiobookSheet.NONE -> Unit

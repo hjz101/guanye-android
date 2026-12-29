@@ -86,14 +86,23 @@ object MangaJmUnscrambler {
         val instructions = computeStripLayout(h, stripCount)
         if (instructions.isEmpty() || w <= 0) return source
 
-        val config = source.config ?: Bitmap.Config.ARGB_8888
-        val restored = Bitmap.createBitmap(w, h, config)
+        val safeConfig = when (val c = source.config) {
+            null, Bitmap.Config.HARDWARE -> Bitmap.Config.ARGB_8888
+            else -> c
+        }
+        val softwareSource = if (source.config == Bitmap.Config.HARDWARE) {
+            source.copy(Bitmap.Config.ARGB_8888, false)
+        } else {
+            source
+        }
+        val restored = Bitmap.createBitmap(w, h, safeConfig)
         val canvas = Canvas(restored)
         for (step in instructions) {
             val srcRect = Rect(0, step.srcTopY, w, step.srcTopY + step.height)
             val dstRect = Rect(0, step.dstTopY, w, step.dstTopY + step.height)
-            canvas.drawBitmap(source, srcRect, dstRect, null)
+            canvas.drawBitmap(softwareSource, srcRect, dstRect, null)
         }
+        if (softwareSource !== source) softwareSource.recycle()
 
         val longest = max(w, h)
         if (maxPixelSize <= 0 || longest <= maxPixelSize) return restored

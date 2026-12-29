@@ -3,6 +3,8 @@ package com.novelreader.app.core.uiglass
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -42,9 +44,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,6 +57,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -103,6 +109,17 @@ enum class RootTab(val rawValue: String, val title: String) {
          * Strictly fixed 5 primary tabs for the main Liquid Glass pill (iOS v0.3.21 5+1 layout).
          */
         val primaryTabs: List<RootTab> = listOf(BOOKSHELF, DISCOVER, AI_COMPANION, JOURNAL, SETTINGS)
+
+        /**
+         * Horizontal arrival direction (`+1f` from right, `-1f` from left, `0f` same tab)
+         * matching iOS v0.3.22 `MainTabView.transitionDirection(from:to:)` (`774b3e4`).
+         */
+        fun transitionDirection(from: RootTab, to: RootTab): Float {
+            if (from == to) return 0f
+            val fromIdx = from.primaryOrderIndex ?: 5
+            val toIdx = to.primaryOrderIndex ?: 5
+            return if (toIdx > fromIdx) 1f else -1f
+        }
     }
 }
 
@@ -432,6 +449,7 @@ fun FloatingGlassDock(
                         tab.title
                     }
                     val tabInteraction = remember { MutableInteractionSource() }
+                    var bounceTrigger by remember(tab) { mutableIntStateOf(0) }
 
                     Box(
                         modifier = Modifier
@@ -455,6 +473,9 @@ fun FloatingGlassDock(
                                 if (collapsed) {
                                     dockVisibility.setCollapsed(false)
                                 }
+                                if (!isSelected) {
+                                    bounceTrigger += 1
+                                }
                                 onSelectTab(tab)
                             }
                             .then(
@@ -475,7 +496,9 @@ fun FloatingGlassDock(
                                 horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                iconContent(tab, isSelected)
+                                DockBounceIcon(bounceTrigger = bounceTrigger) {
+                                    iconContent(tab, isSelected)
+                                }
                                 Text(
                                     text = tab.title,
                                     color = fgColor,
@@ -494,7 +517,9 @@ fun FloatingGlassDock(
                                     modifier = Modifier.height(25.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    iconContent(tab, isSelected)
+                                    DockBounceIcon(bounceTrigger = bounceTrigger) {
+                                        iconContent(tab, isSelected)
+                                    }
                                 }
                                 Text(
                                     text = tab.title,
@@ -518,6 +543,7 @@ fun FloatingGlassDock(
             // Detached circular Liquid Glass Search orb (+1)
             val searchSelected = selectedTab == RootTab.SEARCH
             val searchInteraction = remember { MutableInteractionSource() }
+            var searchBounceTrigger by remember { mutableIntStateOf(0) }
             Box(
                 modifier = Modifier
                     .size(searchOrbSize)
@@ -541,11 +567,16 @@ fun FloatingGlassDock(
                         if (collapsed) {
                             dockVisibility.setCollapsed(false)
                         }
+                        if (!searchSelected) {
+                            searchBounceTrigger += 1
+                        }
                         onSelectSearch()
                     },
                 contentAlignment = Alignment.Center
             ) {
-                iconContent(RootTab.SEARCH, searchSelected)
+                DockBounceIcon(bounceTrigger = searchBounceTrigger) {
+                    iconContent(RootTab.SEARCH, searchSelected)
+                }
             }
         }
     }
@@ -753,6 +784,40 @@ fun AdaptiveGlassNavigationScaffold(
                 }
             }
         }
+    }
+}
+
+/**
+ * Isolated GPU-only bounce wrapper for a single dock icon (1:1 port of iOS v0.3.22 `DockBounceIcon`, `774b3e4`).
+ */
+@Composable
+fun DockBounceIcon(
+    bounceTrigger: Int,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val scale = remember { Animatable(1f) }
+    val reduceMotion = LocalReduceTransparency.current == true
+    LaunchedEffect(bounceTrigger, reduceMotion) {
+        if (bounceTrigger > 0 && !reduceMotion) {
+            scale.animateTo(
+                targetValue = 1.15f,
+                animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessHigh)
+            )
+            scale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium)
+            )
+        }
+    }
+    Box(
+        modifier = modifier.graphicsLayer {
+            scaleX = scale.value
+            scaleY = scale.value
+        },
+        contentAlignment = Alignment.Center
+    ) {
+        content()
     }
 }
 

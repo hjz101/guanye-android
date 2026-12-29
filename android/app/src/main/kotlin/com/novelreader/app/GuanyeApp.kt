@@ -67,6 +67,7 @@ import com.novelreader.app.feature.settings.ThemeStudioStateHolder
 import com.novelreader.app.feature.settings.TranslationAndOcrStateHolder
 import com.novelreader.app.feature.settings.TtsSettingsStateHolder
 import com.novelreader.app.feature.settings.WebDAVSettingsStateHolder
+import com.novelreader.app.system.AndroidAmbientSoundEngine
 import com.novelreader.app.system.AndroidTtsSpeechDriver
 import com.novelreader.app.system.AppLockController
 import com.novelreader.app.system.GuanyeLiveNotificationManager
@@ -77,6 +78,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
@@ -157,6 +160,9 @@ class GuanyeApp : Application() {
     lateinit var ttsSpeechDriver: AndroidTtsSpeechDriver
         private set
 
+    lateinit var ambientSoundEngine: AndroidAmbientSoundEngine
+        private set
+
     lateinit var ttsPlaybackController: TtsPlaybackController
         private set
 
@@ -231,7 +237,7 @@ class GuanyeApp : Application() {
         loadPersistedUxConfigs()
         diagnosticLogStore = AppDiagnosticLogStore(maxEntries = 500)
         openDatabaseSafely()
-        diagnosticLogStore.info(DiagnosticLogCategory.SYSTEM, "观页应用初始化完成（v0.3.21 · Zero-GMS）")
+        diagnosticLogStore.info(DiagnosticLogCategory.SYSTEM, "观页应用初始化完成（v0.3.22 · Zero-GMS）")
 
         themeAssetStore = ThemeAssetStore(File(filesDir, "ThemeAssets"))
         customFontRegistry = CustomFontRegistry(File(filesDir, "Fonts"))
@@ -353,10 +359,17 @@ class GuanyeApp : Application() {
             scope = appScope,
             qingYueBridge = qingYueTtsRuntimeBridge
         )
+        ambientSoundEngine = AndroidAmbientSoundEngine()
         ttsPlaybackController = TtsPlaybackController(
             driver = ttsSpeechDriver,
             onRequestNextChapter = { loadNextChapterForTts() }
         )
+        appScope.launch {
+            ttsPlaybackController.state
+                .map { it.ambientMixer }
+                .distinctUntilChanged()
+                .collect { mixerState -> ambientSoundEngine.update(mixerState) }
+        }
         ttsSettingsStateHolder = TtsSettingsStateHolder()
         translationOcrStateHolder = TranslationAndOcrStateHolder()
         bilingualDiskCache = BilingualDiskCache(File(cacheDir, "BilingualCache"))
@@ -611,6 +624,7 @@ class GuanyeApp : Application() {
         updateRadarService.cancel()
         ttsPlaybackController.stop()
         ttsSpeechDriver.release()
+        ambientSoundEngine.stop()
         super.onTerminate()
     }
 }
@@ -632,7 +646,7 @@ private class AppThemeLiveBridgeStore(
     override val assetStore: ThemeAssetStore
 ) : ThemeLiveBridgeStore {
 
-    override val appVersion: String = "0.3.21"
+    override val appVersion: String = "0.3.22"
 
     @Volatile
     private var holder: ThemeStudioStateHolder? = null

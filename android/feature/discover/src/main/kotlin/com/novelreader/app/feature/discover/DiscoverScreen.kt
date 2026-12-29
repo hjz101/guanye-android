@@ -73,6 +73,7 @@ import com.novelreader.app.core.uiglass.CapsuleShape
 import com.novelreader.app.core.uiglass.DockVisibilityStore
 import com.novelreader.app.core.uiglass.GroupedStudyCanvas
 import com.novelreader.app.core.uiglass.GroupedStudyCard
+import com.novelreader.app.core.uiglass.LightweightStudyCard
 import com.novelreader.app.core.uiglass.LiquidGlassCapsuleButton
 import com.novelreader.app.core.uiglass.LiquidGlassIconOrb
 import com.novelreader.app.core.uiglass.LiquidGlassProminentButton
@@ -91,10 +92,13 @@ fun DiscoverScreen(
     sources: List<DiscoverSourceSummary> = emptyList(),
     exploreBooks: List<SearchBookResult> = emptyList(),
     isLoadingExplore: Boolean = false,
+    isLoadingMoreExplore: Boolean = false,
+    exploreHasMore: Boolean = false,
     exploreError: String? = null,
     onOpenSearchOverlay: () -> Unit = {},
     onSelectSource: (DiscoverSourceSummary) -> Unit = {},
     onSelectExploreCategory: (source: DiscoverSourceSummary, category: ExploreCategory) -> Unit = { _, _ -> },
+    onLoadNextExplorePage: (source: DiscoverSourceSummary, category: ExploreCategory) -> Unit = { _, _ -> },
     onOpenBookDetail: (result: SearchBookResult, alternates: List<SearchBookResult>) -> Unit = { _, _ -> },
     onManageSources: () -> Unit = {},
     booklistPlazaItems: List<CommunityBooklistUi> = emptyList(),
@@ -258,22 +262,27 @@ fun DiscoverScreen(
                                         palette = palette,
                                         onClick = {
                                             holder.selectExploreSource(src.id)
-                                            src.exploreCategories.firstOrNull()?.let { firstCat ->
-                                                onSelectExploreCategory(src, firstCat)
-                                            }
+                                            src.exploreCategories
+                                                .firstOrNull { !DiscoverExploreHelper.isSettingsActionCategory(it) }
+                                                ?.let { firstCat -> onSelectExploreCategory(src, firstCat) }
                                         }
                                     )
                                 }
                             }
 
                             state.activeExploreSource?.let { activeSource ->
+                                val visibleCategories = remember(activeSource.exploreCategories) {
+                                    activeSource.exploreCategories.filterNot {
+                                        DiscoverExploreHelper.isSettingsActionCategory(it)
+                                    }
+                                }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    activeSource.exploreCategories.forEach { category ->
+                                    visibleCategories.forEach { category ->
                                         val selected = state.selectedExploreCategoryUrl == category.url
                                         Box(
                                             modifier = Modifier
@@ -365,6 +374,46 @@ fun DiscoverScreen(
                             onClick = { onOpenBookDetail(result, emptyList()) }
                         )
                     }
+                    val activeSrc = state.activeExploreSource
+                    val activeCat = activeSrc?.exploreCategories?.firstOrNull { it.url == state.selectedExploreCategoryUrl }
+                    if (activeSrc != null && activeCat != null) {
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "explore-pagination-footer") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                when {
+                                    isLoadingMoreExplore -> {
+                                        Text(
+                                            text = "正在加载下一页…",
+                                            fontSize = 13.sp,
+                                            color = palette.inkSecondary
+                                        )
+                                    }
+                                    exploreHasMore -> {
+                                        LaunchedEffect(state.exploreBooks.size, activeSrc.id, activeCat.url) {
+                                            onLoadNextExplorePage(activeSrc, activeCat)
+                                        }
+                                        LiquidGlassCapsuleButton(
+                                            onClick = { onLoadNextExplorePage(activeSrc, activeCat) },
+                                            palette = palette
+                                        ) {
+                                            Text("加载更多", fontSize = 13.sp, color = palette.accent)
+                                        }
+                                    }
+                                    else -> {
+                                        Text(
+                                            text = "已加载全部 ${state.exploreBooks.size} 本",
+                                            fontSize = 12.sp,
+                                            color = palette.inkMuted
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 } else if (state.enabledSources.isEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
                         GroupedStudyCard(palette = palette, modifier = Modifier.fillMaxWidth()) {
@@ -399,7 +448,7 @@ fun DiscoverScreen(
                     }
                 } else {
                     items(state.enabledSources, key = { it.id }) { source ->
-                        GroupedStudyCard(
+                        LightweightStudyCard(
                             palette = palette,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1016,7 +1065,7 @@ internal fun DiscoverResultBookCard(
     onClick: () -> Unit
 ) {
     val cloth = remember(result.id) { AppSkinPalette.covers.cloth(result.id) }
-    GroupedStudyCard(
+    LightweightStudyCard(
         palette = palette,
         modifier = Modifier
             .fillMaxWidth()

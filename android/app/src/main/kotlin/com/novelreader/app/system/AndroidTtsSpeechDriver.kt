@@ -115,12 +115,13 @@ class AndroidTtsSpeechDriver(
             TtsEngineKind.CUSTOM_HTTP ->
                 config.customHttp.urlTemplate.isNotBlank() || qingYueBridge?.listProfiles()?.any { it.enabled } == true
             TtsEngineKind.OPENAI_COMPAT -> config.openAiBaseUrl.isNotBlank()
-            TtsEngineKind.SYSTEM, TtsEngineKind.EDGE_TTS -> false
+            TtsEngineKind.EDGE_TTS -> true
+            TtsEngineKind.SYSTEM -> false
         }
 
         if (shouldTryRemote) {
             activeHttpJob = scope.launch(Dispatchers.IO) {
-                val bytes = runCatching { synthesizeRemoteAudio(cleanText, rate, config) }.getOrNull()
+                val bytes = runCatching { synthesizeRemoteAudio(cleanText, rate, pitch, config) }.getOrNull()
                 if (generation.get() != token) return@launch
                 if (bytes != null && bytes.isNotEmpty()) {
                     lastSynthesizedAudioBytes = bytes
@@ -339,7 +340,17 @@ class AndroidTtsSpeechDriver(
         controller.play()
     }
 
-    private fun synthesizeRemoteAudio(text: String, rate: Float, config: TtsEngineConfig): ByteArray? {
+    private fun synthesizeRemoteAudio(text: String, rate: Float, pitch: Float, config: TtsEngineConfig): ByteArray? {
+        if (config.activeEngine == TtsEngineKind.EDGE_TTS) {
+            return EdgeTtsWebSocketSynthesizer.synthesizeMp3(
+                client = httpClient,
+                text = text,
+                voiceId = config.edgeVoiceId,
+                rate = rate,
+                pitch = pitch
+            )
+        }
+
         if (config.activeEngine == TtsEngineKind.OPENAI_COMPAT && config.openAiBaseUrl.isNotBlank()) {
             val endpoint = config.openAiBaseUrl.trimEnd('/') + "/audio/speech"
             val bodyJson = buildJsonObject {

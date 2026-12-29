@@ -1016,3 +1016,96 @@ fun GroupedStudyCard(
         }
     }
 }
+
+/**
+ * Lightweight non-glass card surface for tall/dynamically growing lazy lists & grids (1:1 port of
+ * iOS v0.3.22 `lightweightStudySurface` in `StudyComponents.swift`, commits `dc2ab6e` + `774b3e4`):
+ * preserves custom theme surface color, opacity, wallpaper translucency curve, corner radius,
+ * border, and top specular rim while intentionally omitting AGSL `RuntimeShader` & `RenderEffect`
+ * so 200+ item feeds stay 120Hz stall-free.
+ */
+fun Modifier.lightweightStudySurface(
+    palette: AppSkinPalette,
+    cornerRadius: Dp = 20.dp,
+    elevated: Boolean = false
+): Modifier {
+    val scaledRadius = palette.scaledCornerRadius(cornerRadius)
+    val shape = RoundedCornerShape(scaledRadius)
+    val surfaceBase = if (elevated) palette.cardElevated else palette.cardSurface
+    val clampedOpacity = palette.cardOpacity.coerceIn(0f, 1f)
+    val isWallpaperGlass = palette.hasCustomWallpaper && palette.glassMaterialStyle != GlassMaterialStyle.SOLID
+    val fillAlpha = when {
+        !isWallpaperGlass -> clampedOpacity
+        palette.glassMaterialStyle == GlassMaterialStyle.CLEAR && clampedOpacity < 0.45f ->
+            if (clampedOpacity <= 0.06f) 0f else (clampedOpacity - 0.06f) * 0.50f
+        else -> (clampedOpacity * 0.88f).coerceIn(0.18f, 0.94f)
+    }
+    val borderWidth = if (palette.cardBorderWidth > 0.dp) {
+        palette.cardBorderWidth
+    } else if (isWallpaperGlass) {
+        0.5.dp
+    } else {
+        0.dp
+    }
+    val specularColor = resolveSpecularHighlightColor(palette)
+    val topAlpha = if (palette.isDarkAppearance) {
+        palette.specularRimIntensity * 0.72f
+    } else {
+        min(palette.specularRimIntensity * 1.45f, 0.60f)
+    }
+
+    return this
+        .clip(shape)
+        .then(
+            if (fillAlpha > 0.004f) {
+                Modifier.background(surfaceBase.copy(alpha = fillAlpha), shape)
+            } else {
+                Modifier
+            }
+        )
+        .then(
+            if (palette.specularHighlightEnabled && isWallpaperGlass) {
+                Modifier.border(
+                    width = 0.75.dp,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            specularColor.copy(alpha = topAlpha),
+                            specularColor.copy(alpha = topAlpha * 0.15f),
+                            specularColor.copy(alpha = 0f)
+                        )
+                    ),
+                    shape = shape
+                )
+            } else {
+                Modifier
+            }
+        )
+        .then(
+            if (borderWidth > 0.dp) {
+                Modifier.border(borderWidth, palette.cardBorder, shape)
+            } else {
+                Modifier
+            }
+        )
+}
+
+@Composable
+fun LightweightStudyCard(
+    modifier: Modifier = Modifier,
+    palette: AppSkinPalette = LocalAppSkinPalette.current,
+    cornerRadius: Dp = 20.dp,
+    elevated: Boolean = false,
+    content: @Composable BoxScope.() -> Unit
+) {
+    Box(
+        modifier = modifier.lightweightStudySurface(
+            palette = palette,
+            cornerRadius = cornerRadius,
+            elevated = elevated
+        )
+    ) {
+        CompositionLocalProvider(LocalContentColor provides palette.inkPrimary) {
+            content()
+        }
+    }
+}
